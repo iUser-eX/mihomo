@@ -1,35 +1,155 @@
-name: Build
+name: Build Mihomo
+
 on:
+  schedule:
+    - cron: '27 2 * * *'
   workflow_dispatch:
-    inputs:
-      version:
-        description: "Tag version to release"
-        required: true
+  push:
+    branches: [main]
+    paths: ['.github/workflows/build.yml', '.github/patches/**']
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
+
+concurrency:
+  group: mihomo-stable
+  cancel-in-progress: false
 
 jobs:
-  release_archive:
+  build:
+    if: github.repository == 'iUser-eX/mihomo' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    if: github.repository == 'KT-Yeh/mihomo'
-
+    timeout-minutes: 35
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      commit: ${{ steps.source.outputs.commit }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v3
-        with:
-          submodules: true
+      - name: Check the latest stable release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(gh api repos/MetaCubeX/mihomo/releases/latest --jq .tag_name)
+          [[ $version =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          published=$(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft --jq '.[] | select(.isDraft == false) | .tagName')
+          if grep -Fxq "$version" <<< "$published"; then
+            echo "$version has already been published." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Archive Release
-        uses: thedoctor0/zip-release@0.7.1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        id: source
+        if: steps.release.outputs.version
         with:
-          type: zip
-          filename: 'mihomo_${{ github.ref_name }}.zip'
-          exclusions: '*.git*'
+          repository: MetaCubeX/mihomo
+          ref: refs/tags/${{ steps.release.outputs.version }}
+          persist-credentials: false
 
-      - name: Release
-        uses: softprops/action-gh-release@v1
+      - name: Get the compatibility patch from this workflow commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: steps.release.outputs.version
         with:
-          generate_release_notes: true
-          files: 'mihomo_${{ github.ref_name }}.zip'
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/patches
+          path: build-tools
+          persist-credentials: false
+
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+        if: steps.release.outputs.version
+        with:
+          go-download-base-url: https://github.com/MetaCubeX/go/releases/download/build
+          go-version: '1.26'
+          cache: false
+
+      - name: Apply the SS2022 client read fix
+        if: steps.release.outputs.version
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          set -euo pipefail
+          module=github.com/metacubex/sing-shadowsocks2
+          version=$(go list -mod=readonly -m -f '{{.Version}}' "$module")
+          if [[ $version != v0.2.8 ]]; then
+            echo "::error::Review the SS2022 backport against $module $version before publishing."
+            exit 1
+          fi
+          source_dir=$(go mod download -json "$module" | jq -er .Dir)
+          cp -R "$source_dir" local-ss2022
+          chmod -R u+w local-ss2022
+          patch --batch --fuzz=0 -p1 -d local-ss2022 < "build-tools/.github/patches/sing-shadowsocks2-$version.patch"
+          go mod edit -replace="$module@$version=./local-ss2022"
+          test "$(go list -m -f '{{.Replace.Dir}}' "$module")" = "$PWD/local-ss2022"
+
+      - name: Build Windows amd64-v3
+        if: steps.release.outputs.version
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          GOOS: windows
+          GOARCH: amd64
+          GOAMD64: v3
+          CGO_ENABLED: '0'
+          GOTOOLCHAIN: local
+        run: |
+          set -euo pipefail
+          go version
+          cp /etc/ssl/certs/ca-certificates.crt component/ca/ca-certificates.crt
+          package=github.com/metacubex/mihomo/constant
+          built=$(date -u)
+          name=mihomo-windows-amd64-v3
+          go build -mod=readonly -tags with_gvisor -trimpath -o "$name.exe" \
+            -ldflags "-extldflags --static -X '$package.Version=$VERSION' -X '$package.BuildTime=$built' -w -s -buildid=" .
+          go mod verify
+          go version -m "$name.exe" | tee build-info.txt
+          grep -Fq 'GOAMD64=v3' build-info.txt
+          mkdir dist
+          zip -j "dist/$name-$VERSION.zip" "$name.exe"
+          unzip -t "dist/$name-$VERSION.zip"
+          printf '%s\n' "$VERSION" > dist/version.txt
+          (cd dist && sha256sum *.zip > SHA256SUMS)
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: steps.release.outputs.version
+        with:
+          name: windows-amd64-v3
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: build
+    if: needs.build.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      COMMIT: ${{ needs.build.outputs.commit }}
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: windows-amd64-v3
+          path: dist
+
+      - name: Publish under the exact upstream tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ $COMMIT =~ ^[0-9a-f]{40}$ ]]
+          (cd dist && sha256sum --check SHA256SUMS)
+          git init -q
+          git fetch --no-tags https://github.com/MetaCubeX/mihomo.git "refs/tags/$VERSION:refs/tags/$VERSION"
+          test "$(git rev-parse "$VERSION^{commit}")" = "$COMMIT"
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          gh auth setup-git
+          git push origin "refs/tags/$VERSION:refs/tags/$VERSION"
+          notes="Windows amd64-v3 build of MetaCubeX/mihomo@$COMMIT with the [SS2022 client read fix]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/.github/patches/sing-shadowsocks2-v0.2.8.patch) adapted from SagerNet/sing-shadowsocks2@46f0d2cda3d6. [Build log]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
+          draft=$(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName')
+          if ! grep -Fxq "$VERSION" <<< "$draft"; then
+            gh release create "$VERSION" -R "$GITHUB_REPOSITORY" --verify-tag --draft --title "$VERSION" --notes "$notes"
+          fi
+          gh release upload "$VERSION" -R "$GITHUB_REPOSITORY" dist/* --clobber
+          gh release edit "$VERSION" -R "$GITHUB_REPOSITORY" --draft=false --latest --notes "$notes"
