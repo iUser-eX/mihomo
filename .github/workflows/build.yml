@@ -62,6 +62,10 @@ jobs:
           git checkout --detach "$ALPHA"
           git fetch --no-tags https://github.com/vernesong/mihomo.git "$SMART"
           git -c user.name=builder -c user.email=builder@localhost merge --no-commit --no-ff "$SMART"
+          # Smart's HTTPS probe still uses the old single-argument API at f84b908.
+          if grep -Fq 'tls.BuildWebsocketHandshakeState(uConn)' adapter/adapter.go; then
+            sed -i 's/tls.BuildWebsocketHandshakeState(uConn)/tls.BuildWebsocketHandshakeState(uConn, uCfg)/' adapter/adapter.go
+          fi
           updater=component/updater/update_core.go
           sed -i -E "s@github.com/(vernesong|MetaCubeX)/mihomo/releases/download/Prerelease-Alpha/@github.com/$GITHUB_REPOSITORY/releases/download/Prerelease-Alpha/@g" "$updater"
           test "$(grep -Fc "github.com/$GITHUB_REPOSITORY/releases/download/Prerelease-Alpha/" "$updater")" = 2
