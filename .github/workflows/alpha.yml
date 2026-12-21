@@ -1,0 +1,167 @@
+name: Build and publish Alpha
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  SS2022_COMMIT: 5a85ec237de1bb64ea2e7505f8bd57ade18b89d6
+  CHANNEL: Prerelease-Alpha
+
+jobs:
+  resolve:
+    if: github.repository == 'iUser-eX/mihomo' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      source_sha: ${{ steps.source.outputs.source_sha }}
+      version: ${{ steps.source.outputs.version }}
+      alpha: ${{ steps.source.outputs.alpha }}
+      smart: ${{ steps.source.outputs.smart }}
+      build_id: ${{ steps.source.outputs.build_id }}
+    steps:
+      - name: Resolve upstream revisions
+        id: source
+        env:
+          SOURCE_SHA: ${{ job.workflow_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ $SOURCE_SHA =~ ^[0-9a-f]{40}$ ]]
+          alpha=$(gh api repos/MetaCubeX/mihomo/commits/Alpha --jq .sha)
+          smart=$(gh api repos/vernesong/mihomo/commits/Alpha --jq .sha)
+          [[ $alpha =~ ^[0-9a-f]{40}$ && $smart =~ ^[0-9a-f]{40}$ ]]
+          if [[ $GITHUB_EVENT_NAME == schedule ]]; then
+            notes=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$CHANNEL" --jq '
+              select((.assets | length) == 6 and all(.assets[]; .state == "uploaded" and (.name | test("^(pending|previous)-") | not))) | .body')
+            if [[ $notes == *"$alpha"* && $notes == *"$smart"* && $notes == *"$SS2022_COMMIT"* && $notes == *"$GITHUB_SHA"* && $notes == *"$SOURCE_SHA"* ]]; then
+              echo 'All revisions are current.' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+          echo "alpha=$alpha" >> "$GITHUB_OUTPUT"
+          echo "build_id=$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "smart=$smart" >> "$GITHUB_OUTPUT"
+          echo "version=alpha-${alpha:0:7}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: resolve
+    if: needs.resolve.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows, arch: amd64, binary: mihomo-windows-amd64-v3.exe }
+          - { os: linux, arch: amd64, binary: mihomo-linux-amd64-v3 }
+          - { os: linux, arch: arm64, binary: mihomo-linux-arm64 }
+          - { os: android, arch: arm64, binary: mihomo-android-arm64-v8 }
+    env:
+      ALPHA: ${{ needs.resolve.outputs.alpha }}
+      SMART: ${{ needs.resolve.outputs.smart }}
+      VERSION: ${{ needs.resolve.outputs.version }}
+      BINARY: ${{ matrix.binary }}
+      BUILD_ID: ${{ needs.resolve.outputs.build_id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: .ci
+          ref: ${{ needs.resolve.outputs.source_sha }}
+          persist-credentials: false
+      - name: Merge Smart into upstream Alpha
+        run: bash .ci/scripts/prepare.sh
+
+      - name: Check out the reviewed SS2022 implementation
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: iUser-eX/sing-shadowsocks2
+          ref: ${{ env.SS2022_COMMIT }}
+          path: local-ss2022
+          persist-credentials: false
+
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+        with:
+          go-download-base-url: https://github.com/MetaCubeX/go/releases/download/build
+          go-version: '1.26'
+          cache: false
+
+      - name: Set up Android NDK
+        if: matrix.os == 'android'
+        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1.6.0
+        id: ndk
+        with:
+          ndk-version: r29-beta1
+
+      - name: Verify dependencies and build the core
+        env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+          NDK_PATH: ${{ steps.ndk.outputs.ndk-path }}
+          GOTOOLCHAIN: local
+        run: bash .ci/scripts/build.sh
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ${{ matrix.binary }}
+          path: |
+            ${{ matrix.binary }}
+            ${{ matrix.binary }}.sha256
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: [resolve, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      SOURCE_SHA: ${{ needs.resolve.outputs.source_sha }}
+      VERSION: ${{ needs.resolve.outputs.version }}
+      ALPHA: ${{ needs.resolve.outputs.alpha }}
+      SMART: ${{ needs.resolve.outputs.smart }}
+      BUILD_ID: ${{ needs.resolve.outputs.build_id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: .ci
+          ref: ${{ needs.resolve.outputs.source_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: mihomo-*
+          merge-multiple: true
+          path: dist
+
+      - name: Sync Alpha and publish the verified build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: dist
+        run: bash ../.ci/scripts/release.sh
+
+  cleanup:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Remove previous build artifacts from this workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions"
+          gh api "$api/workflows/build.yml/runs?branch=main&status=completed&per_page=100" \
+            --jq ".workflow_runs[] | select(.run_number < $GITHUB_RUN_NUMBER) | .id" > previous.txt
+          gh api "$api/artifacts?per_page=100" --paginate \
+            --jq '.artifacts[] | select(.expired == false) | [.workflow_run.id, .id, .name] | @tsv' |
+          while IFS=$'\t' read -r run id name; do
+            if grep -Fxq "$run" previous.txt && [[ $name =~ ^(windows-amd64-v3|mihomo-windows-amd64-v3[.]exe|mihomo-linux-amd64-v3|mihomo-linux-arm64|mihomo-android-arm64-v8)$ ]]; then
+              gh api --method DELETE "$api/artifacts/$id"
+            fi
+          done

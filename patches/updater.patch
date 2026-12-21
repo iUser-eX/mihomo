@@ -1,0 +1,109 @@
+diff --git a/component/updater/update_core.go b/component/updater/update_core.go
+index 0bafb0b..4ae5581 100644
+--- a/component/updater/update_core.go
++++ b/component/updater/update_core.go
+@@ -27,8 +27,7 @@ const (
+ 	baseReleaseURL    = "https://github.com/MetaCubeX/mihomo/releases/latest/download/"
+ 	versionReleaseURL = "https://github.com/MetaCubeX/mihomo/releases/latest/download/version.txt"
+ 
+-	baseAlphaURL    = "https://github.com/vernesong/mihomo/releases/download/Prerelease-Alpha/"
+-	versionAlphaURL = "https://github.com/vernesong/mihomo/releases/download/Prerelease-Alpha/version.txt"
++	baseAlphaURL = "https://github.com/iUser-eX/mihomo/releases/download/Prerelease-Alpha/"
+ 
+ 	// MaxPackageFileSize is a maximum package file length in bytes. The largest
+ 	// package whose size is limited by this constant currently has the size of
+@@ -90,27 +89,34 @@ func (u *CoreUpdater) Update(currentExePath string, channel string, force bool)
+ 	}
+ 
+ 	baseURL := baseAlphaURL
+-	versionURL := versionAlphaURL
+ 	switch strings.ToLower(channel) {
+ 	case ReleaseChannel:
+ 		baseURL = baseReleaseURL
+-		versionURL = versionReleaseURL
+ 	case AlphaChannel:
+ 		break
+ 	default: // auto
+ 		if !strings.HasPrefix(C.Version, "alpha") {
+ 			baseURL = baseReleaseURL
+-			versionURL = versionReleaseURL
+ 		}
+ 	}
+ 
+-	latestVersion, err := u.getLatestVersion(versionURL)
++	var manifest *alphaManifest
++	var latestVersion string
++	if baseURL == baseAlphaURL {
++		manifest, err = u.alphaManifest()
++		if err != nil {
++			return fmt.Errorf("get Alpha manifest: %w", err)
++		}
++		latestVersion = manifest.version
++	} else {
++		latestVersion, err = u.getLatestVersion(versionReleaseURL)
++	}
+ 	if err != nil {
+ 		return fmt.Errorf("get latest version: %w", err)
+ 	}
+ 	log.Infoln("current version %s, latest version %s", C.Version, latestVersion)
+ 
+-	if latestVersion == C.Version && !force {
++	if latestVersion == C.Version && !force && (manifest == nil || manifest.build == C.BuildID) {
+ 		// don't change this output, some downstream dependencies on the upgrader's output fields
+ 		return fmt.Errorf("update error: already using latest version %s", C.Version)
+ 	}
+@@ -132,6 +138,9 @@ func (u *CoreUpdater) Update(currentExePath string, channel string, force bool)
+ 		packageName = packageName + ".gz"
+ 	}
+ 	packageURL := baseURL + packageName
++	if manifest != nil {
++		packageURL += "?build=" + manifest.build
++	}
+ 	log.Infoln("updater: updating using url: %s", packageURL)
+ 
+ 	workDir := filepath.Dir(currentExePath)
+@@ -154,12 +163,22 @@ func (u *CoreUpdater) Update(currentExePath string, channel string, force bool)
+ 	if err != nil {
+ 		return fmt.Errorf("downloading: %w", err)
+ 	}
++	if manifest != nil {
++		if err := manifest.verify(packagePath); err != nil {
++			return err
++		}
++	}
+ 
+ 	err = u.unpack(updateDir, packagePath, info.Mode())
+ 	if err != nil {
+ 		return fmt.Errorf("unpacking: %w", err)
+ 	}
+ 
++	if manifest != nil {
++		if err := manifest.verify(updateExePath); err != nil {
++			return err
++		}
++	}
+ 	err = u.backup(currentExePath, backupExePath, backupDir)
+ 	if err != nil {
+ 		return fmt.Errorf("backuping: %w", err)
+diff --git a/constant/version.go b/constant/version.go
+index aaf486a..c9ecdff 100644
+--- a/constant/version.go
++++ b/constant/version.go
+@@ -4,5 +4,6 @@ var (
+ 	Meta       = true
+ 	Version    = "1.10.0"
+ 	BuildTime  = "unknown time"
++	BuildID    = ""
+ 	MihomoName = "mihomo"
+ )
+diff --git a/hub/route/server.go b/hub/route/server.go
+index a70cb41..d41b47b 100644
+--- a/hub/route/server.go
++++ b/hub/route/server.go
+@@ -570,5 +570,5 @@ func getLogs(w http.ResponseWriter, r *http.Request) {
+ }
+ 
+ func version(w http.ResponseWriter, r *http.Request) {
+-	render.JSON(w, r, render.M{"meta": C.Meta, "version": C.Version})
++	render.JSON(w, r, render.M{"meta": C.Meta, "version": C.Version, "build_id": C.BuildID})
+ }
