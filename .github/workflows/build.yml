@@ -2,7 +2,7 @@ name: Build Mihomo Alpha
 
 on:
   schedule:
-    - cron: '27 */2 * * *'
+    - cron: '0 */2 * * *'
   workflow_dispatch:
   push:
     branches: [main]
