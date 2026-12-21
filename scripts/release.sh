@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $ALPHA =~ ^[0-9a-f]{40}$ && $SMART =~ ^[0-9a-f]{40}$ ]]
-test "$VERSION" = "alpha-${ALPHA:0:7}"
+test "$VERSION" = "$(bash ../.ci/scripts/version.sh)"
 binaries=(mihomo-windows-amd64-v3.exe mihomo-linux-amd64-v3 mihomo-linux-arm64 mihomo-android-arm64-v8)
 archives=()
 printf '%s\n' "$VERSION" > version.txt
@@ -29,6 +28,7 @@ gh auth setup-git
 git fetch --no-tags https://github.com/MetaCubeX/mihomo.git refs/heads/Alpha
 # Only publish the current upstream tip, even when retrying a previous run.
 test "$(git rev-parse FETCH_HEAD)" = "$ALPHA"
+test "$(git ls-remote https://github.com/vernesong/mihomo.git refs/heads/Alpha | cut -f1)" = "$SMART"
 test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
 test "$(git ls-remote origin refs/heads/build | cut -f1)" = "$SOURCE_SHA"
 old=$(git ls-remote origin "refs/tags/$CHANNEL" | cut -f1)
@@ -47,5 +47,8 @@ fi
 repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
 notes="Windows amd64-v3 · Linux amd64-v3 / arm64 · Android arm64-v8
 
-[Alpha](https://github.com/MetaCubeX/mihomo/commit/$ALPHA) · [Smart](https://github.com/vernesong/mihomo/commit/$SMART) · [SS2022](https://github.com/iUser-eX/sing-shadowsocks2/commit/$SS2022_COMMIT) · [Trigger]($repo/blob/$GITHUB_SHA/.github/workflows/build.yml) · [Workflow]($repo/blob/$SOURCE_SHA/.github/workflows/alpha.yml) · [Build]($repo/actions/runs/$GITHUB_RUN_ID/attempts/${BUILD_ID#*.})"
+[Alpha ${ALPHA:0:7}](https://github.com/MetaCubeX/mihomo/commit/$ALPHA) · [Smart ${SMART:0:7}](https://github.com/vernesong/mihomo/commit/$SMART) · [SS2022 ${SS2022_COMMIT:0:7}](https://github.com/iUser-eX/sing-shadowsocks2/commit/$SS2022_COMMIT) · [Patches ${SOURCE_SHA:0:7}]($repo/commit/$SOURCE_SHA)
+
+[Trigger]($repo/blob/$GITHUB_SHA/.github/workflows/build.yml) · [Workflow]($repo/blob/$SOURCE_SHA/.github/workflows/alpha.yml) · [Build]($repo/actions/runs/$GITHUB_RUN_ID/attempts/${BUILD_ID#*.})"
 OLD_ALPHA="$old" NOTES="$notes" python3 ../.ci/scripts/publish.py
+printf '### %s\n\n%s\n' "$VERSION" "$notes" >> "$GITHUB_STEP_SUMMARY"

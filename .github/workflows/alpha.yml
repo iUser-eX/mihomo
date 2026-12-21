@@ -2,12 +2,18 @@ name: Build and publish Alpha
 
 on:
   workflow_call:
+    inputs:
+      force_rebuild:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 env:
   SS2022_COMMIT: 5a85ec237de1bb64ea2e7505f8bd57ade18b89d6
+  GO_VERSION: '1.26'
+  NDK_VERSION: r29-beta1
   CHANNEL: Prerelease-Alpha
 
 jobs:
@@ -22,30 +28,43 @@ jobs:
       smart: ${{ steps.source.outputs.smart }}
       build_id: ${{ steps.source.outputs.build_id }}
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
       - name: Resolve upstream revisions
         id: source
         env:
           SOURCE_SHA: ${{ job.workflow_sha }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [[ $SOURCE_SHA =~ ^[0-9a-f]{40}$ ]]
-          alpha=$(gh api repos/MetaCubeX/mihomo/commits/Alpha --jq .sha)
-          smart=$(gh api repos/vernesong/mihomo/commits/Alpha --jq .sha)
-          [[ $alpha =~ ^[0-9a-f]{40}$ && $smart =~ ^[0-9a-f]{40}$ ]]
-          if [[ $GITHUB_EVENT_NAME == schedule ]]; then
-            notes=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$CHANNEL" --jq '
-              select((.assets | length) == 6 and all(.assets[]; .state == "uploaded" and (.name | test("^(pending|previous)-") | not))) | .body')
-            if [[ $notes == *"$alpha"* && $notes == *"$smart"* && $notes == *"$SS2022_COMMIT"* && $notes == *"$GITHUB_SHA"* && $notes == *"$SOURCE_SHA"* ]]; then
-              echo 'All revisions are current.' >> "$GITHUB_STEP_SUMMARY"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          ALPHA=$(gh api repos/MetaCubeX/mihomo/commits/Alpha --jq .sha)
+          SMART=$(gh api repos/vernesong/mihomo/commits/Alpha --jq .sha)
+          export ALPHA SMART
+          version=$(bash scripts/version.sh)
+          if [[ $FORCE_REBUILD != true ]]; then
+            release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$CHANNEL")
+            if jq -e --arg version "$version" '
+              .name == $version and .prerelease and (.draft | not) and
+              all(.assets[]; .state == "uploaded" and .size > 0) and
+              ([.assets[].name] | sort) == ([
+                "SHA256SUMS", "version.txt", "mihomo-windows-amd64-v3-\($version).zip",
+                "mihomo-linux-amd64-v3-\($version).gz", "mihomo-linux-arm64-\($version).gz",
+                "mihomo-android-arm64-v8-\($version).gz"
+              ] | sort)' <<< "$release" > /dev/null; then
+              echo "$version is current." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
           fi
           echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
-          echo "alpha=$alpha" >> "$GITHUB_OUTPUT"
+          echo "alpha=$ALPHA" >> "$GITHUB_OUTPUT"
           echo "build_id=$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-          echo "smart=$smart" >> "$GITHUB_OUTPUT"
-          echo "version=alpha-${alpha:0:7}" >> "$GITHUB_OUTPUT"
+          echo "smart=$SMART" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   build:
     needs: resolve
@@ -86,7 +105,7 @@ jobs:
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
         with:
           go-download-base-url: https://github.com/MetaCubeX/go/releases/download/build
-          go-version: '1.26'
+          go-version: ${{ env.GO_VERSION }}
           cache: false
 
       - name: Set up Android NDK
@@ -94,7 +113,7 @@ jobs:
         uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1.6.0
         id: ndk
         with:
-          ndk-version: r29-beta1
+          ndk-version: ${{ env.NDK_VERSION }}
 
       - name: Verify dependencies and build the core
         env:
