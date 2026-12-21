@@ -1,4 +1,5 @@
-name: Build Mihomo Alpha
+name: Sync Mihomo Alpha
+run-name: ${{ github.workflow }}
 
 on:
   schedule:
