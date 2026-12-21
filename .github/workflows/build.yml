@@ -20,5 +20,3 @@ jobs:
       contents: write
       actions: write
     uses: iUser-eX/mihomo/.github/workflows/alpha.yml@build
-    with:
-      force_rebuild: ${{ github.event_name == 'workflow_dispatch' }}
