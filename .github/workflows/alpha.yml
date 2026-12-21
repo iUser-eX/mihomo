@@ -2,10 +2,6 @@ name: Build and publish Alpha
 
 on:
   workflow_call:
-    inputs:
-      force_rebuild:
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -26,7 +22,6 @@ jobs:
       version: ${{ steps.source.outputs.version }}
       alpha: ${{ steps.source.outputs.alpha }}
       smart: ${{ steps.source.outputs.smart }}
-      build_id: ${{ steps.source.outputs.build_id }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -36,7 +31,6 @@ jobs:
         id: source
         env:
           SOURCE_SHA: ${{ job.workflow_sha }}
-          FORCE_REBUILD: ${{ inputs.force_rebuild }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -46,7 +40,7 @@ jobs:
           SMART=$(gh api repos/vernesong/mihomo/commits/Alpha --jq .sha)
           export ALPHA SMART
           version=$(bash scripts/version.sh)
-          if [[ $FORCE_REBUILD != true ]]; then
+          if [[ $GITHUB_EVENT_NAME != workflow_dispatch ]]; then
             release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$CHANNEL")
             if jq -e --arg version "$version" '
               .name == $version and .prerelease and (.draft | not) and
@@ -62,7 +56,6 @@ jobs:
           fi
           echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
           echo "alpha=$ALPHA" >> "$GITHUB_OUTPUT"
-          echo "build_id=$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           echo "smart=$SMART" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
@@ -84,7 +77,6 @@ jobs:
       SMART: ${{ needs.resolve.outputs.smart }}
       VERSION: ${{ needs.resolve.outputs.version }}
       BINARY: ${{ matrix.binary }}
-      BUILD_ID: ${{ needs.resolve.outputs.build_id }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -143,7 +135,6 @@ jobs:
       VERSION: ${{ needs.resolve.outputs.version }}
       ALPHA: ${{ needs.resolve.outputs.alpha }}
       SMART: ${{ needs.resolve.outputs.smart }}
-      BUILD_ID: ${{ needs.resolve.outputs.build_id }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:

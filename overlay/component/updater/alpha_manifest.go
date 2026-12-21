@@ -15,36 +15,25 @@ import (
 
 type alphaManifest struct {
 	version string
-	build   string
 	hashes  map[string]string
 }
 
 func (u *CoreUpdater) alphaManifest() (*alphaManifest, error) {
-	text, err := u.getLatestVersion(baseAlphaURL + "SHA256SUMS?from=" + C.BuildID)
+	text, err := u.getLatestVersion(baseAlphaURL + "SHA256SUMS?from=" + C.Version)
 	if err != nil {
 		return nil, err
 	}
-	return parseAlphaManifest(text, C.BuildID)
+	return parseAlphaManifest(text)
 }
 
-// Read version, build and checksums from one snapshot of the rolling release.
-func parseAlphaManifest(text, installed string) (*alphaManifest, error) {
+// Read version and checksums from one snapshot of the rolling release.
+func parseAlphaManifest(text string) (*alphaManifest, error) {
 	header, sums, ok := strings.Cut(text, "\n")
-	match := regexp.MustCompile(`^# (alpha-[a-f0-9]{7,40}) ([0-9]+\.[0-9]+)$`).FindStringSubmatch(header)
+	match := regexp.MustCompile(`^# (alpha-[a-f0-9]{7})$`).FindStringSubmatch(header)
 	if !ok || match == nil {
 		return nil, fmt.Errorf("invalid Alpha manifest header")
 	}
-	var run, attempt, localRun, localAttempt uint64
-	if _, err := fmt.Sscanf(match[2], "%d.%d", &run, &attempt); err != nil {
-		return nil, err
-	}
-	if _, err := fmt.Sscanf(installed, "%d.%d", &localRun, &localAttempt); err != nil {
-		return nil, err
-	}
-	if run < localRun || (run == localRun && attempt < localAttempt) {
-		return nil, fmt.Errorf("stale Alpha manifest: %s precedes %s", match[2], installed)
-	}
-	m := &alphaManifest{version: match[1], build: match[2], hashes: make(map[string]string)}
+	m := &alphaManifest{version: match[1], hashes: make(map[string]string)}
 	for _, line := range strings.Split(strings.TrimSpace(sums), "\n") {
 		digest, name, found := strings.Cut(line, "  ")
 		data, err := hex.DecodeString(digest)
@@ -68,7 +57,7 @@ func (m *alphaManifest) verify(path string) error {
 	}
 	name := filepath.Base(path)
 	if hex.EncodeToString(hash.Sum(nil)) != m.hashes[name] {
-		return fmt.Errorf("SHA256 mismatch for %s (build %s)", name, m.build)
+		return fmt.Errorf("SHA256 mismatch for %s (%s)", name, m.version)
 	}
 	return nil
 }

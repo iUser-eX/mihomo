@@ -4,7 +4,7 @@
 
 The [reusable workflow](.github/workflows/alpha.yml) resolves [MetaCubeX Alpha](https://github.com/MetaCubeX/mihomo/tree/Alpha) and [vernesong Smart](https://github.com/vernesong/mihomo/tree/Alpha) once per run. It pins the reviewed [SS2022 library](https://github.com/iUser-eX/sing-shadowsocks2) in `SS2022_COMMIT`.
 
-The public version is `alpha-<12 hex digits>`. [version.sh](scripts/version.sh) hashes the three source commits, configured Go and NDK versions, and Git entries for the patches, overlay, preparation and compilation scripts. Automatic checks skip a complete release with the same version. Manual rebuilds keep that version and receive a fresh run ID for update ordering. SHA256SUMS verifies the actual files.
+The public version is `alpha-<7 hex digits>`. [version.sh](scripts/version.sh) hashes the three source commits, configured Go and NDK versions, and Git entries for the patches, overlay, preparation and compilation scripts. Automatic checks skip a complete release with the same version. A manual rebuild of the same inputs keeps the same version. Clients check for updates by version alone. SHA256SUMS verifies the actual files.
 
 The [protocol sync](https://github.com/iUser-eX/sing-shadowsocks2/actions/workflows/sync.yml) checks both SS2022 upstreams every two hours. After reviewing and integrating protocol changes, update `SS2022_COMMIT` here to include them in the next build.
 

@@ -23,7 +23,7 @@ else
   link_flags='-extldflags --static'
 fi
 go build -mod=readonly -tags with_gvisor -trimpath -o "$BINARY" \
-  -ldflags "$link_flags -X '$package.Version=$VERSION' -X '$package.BuildID=$BUILD_ID' -X '$package.BuildTime=$built' -w -s -buildid=" .
+  -ldflags "$link_flags -X '$package.Version=$VERSION' -X '$package.BuildTime=$built' -w -s -buildid=" .
 go mod verify
 go version -m "$BINARY" > build-info.txt
 grep -F "GOOS=$GOOS" build-info.txt

@@ -11,10 +11,10 @@ import (
 func TestAlphaManifest(t *testing.T) {
 	data := []byte("test archive")
 	line := fmt.Sprintf("%x  core.zip\n", sha256.Sum256(data))
-	text := "# alpha-9417623 102.2\n" + line
-	manifest, err := parseAlphaManifest(text, "102.1")
-	if err != nil || manifest.build != "102.2" || manifest.version != "alpha-9417623" {
-		t.Fatalf("same-version rebuild: %v, %v", manifest, err)
+	text := "# alpha-9417623\n" + line
+	manifest, err := parseAlphaManifest(text)
+	if err != nil || manifest.version != "alpha-9417623" {
+		t.Fatalf("valid manifest: %v, %v", manifest, err)
 	}
 	path := filepath.Join(t.TempDir(), "core.zip")
 	if err := os.WriteFile(path, data, 0600); err != nil {
@@ -29,9 +29,12 @@ func TestAlphaManifest(t *testing.T) {
 	if manifest.verify(path) == nil {
 		t.Fatal("accepted mismatched package")
 	}
-	for _, invalid := range []string{line, text + line, "# alpha-9417623 101.8\n" + line, "# alpha-9417623 102.1\n" + line} {
-		if _, err := parseAlphaManifest(invalid, "102.2"); err == nil {
-			t.Fatalf("accepted stale or invalid manifest: %s", invalid)
+	for _, invalid := range []string{
+		line, text + line, "# alpha-9417623\n", "# alpha-9417623\ninvalid  core.zip",
+		"# alpha-941762\n" + line, "# alpha-94176233\n" + line, "# alpha-9417623 extra\n" + line,
+	} {
+		if _, err := parseAlphaManifest(invalid); err == nil {
+			t.Fatalf("accepted invalid manifest: %s", invalid)
 		}
 	}
 }

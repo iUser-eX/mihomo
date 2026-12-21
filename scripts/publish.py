@@ -11,10 +11,10 @@ import subprocess
 REPO = os.environ['GITHUB_REPOSITORY']
 CHANNEL = os.environ['CHANNEL']
 API = f'repos/{REPO}/releases'
-BUILD = os.environ['BUILD_ID']
+RUN = os.environ['GITHUB_RUN_ID']
 VERSION = os.environ['VERSION']
 ARCHIVE = re.compile(r'mihomo-(?:windows-amd64-v3|linux-amd64-v3|linux-arm64|android-arm64-v8)-alpha-[a-f0-9]{7,40}\.(?:zip|gz)')
-TEMP = re.compile(r'(pending|previous)-([0-9]+\.[0-9]+)-(.+)')
+TEMP = re.compile(r'(?:pending|previous-([0-9]+))-(.+)')
 
 
 def gh(*args):
@@ -33,9 +33,8 @@ def remove(asset):
     gh('api', '--method', 'DELETE', f"{API}/assets/{asset['id']}")
 
 
-def published(info, build):
-    run, attempt = build.split('.')
-    return f'/actions/runs/{run}/attempts/{attempt})' in info['body']
+def published(info, run):
+    return f'/actions/runs/{run})' in info['body']
 
 
 def recover(info):
@@ -45,10 +44,10 @@ def recover(info):
         match = TEMP.fullmatch(name)
         if not match:
             continue
-        kind, build, original = match.groups()
+        run, original = match.groups()
         if original not in ('SHA256SUMS', 'version.txt') and not ARCHIVE.fullmatch(original):
             continue
-        if kind == 'pending' or published(info, build):
+        if run is None or published(info, run):
             remove(asset)
         else:
             if original in live:
@@ -81,18 +80,15 @@ def move_mirror(old, alpha):
 def publish(notes):
     info = release()
     recover(info)
-    if published(info, BUILD):
+    if published(info, RUN):
         return
-    last = re.search(r'/actions/runs/(\d+)(?:/attempts/(\d+))?\)', info['body'])
-    if last and tuple(map(int, BUILD.split('.'))) <= (int(last[1]), int(last[2] or 1)):
-        raise ValueError('A newer workflow already published this channel')
 
     packages = sorted(p.name for p in Path.cwd().iterdir() if ARCHIVE.fullmatch(p.name))
     if len(packages) != 4 or not all(f'-{VERSION}.' in name for name in packages):
         raise ValueError('Expected all four packages for the resolved Alpha version')
     names = [*packages, 'SHA256SUMS', 'version.txt']
     expected = {name: 'sha256:' + hashlib.sha256(Path(name).read_bytes()).hexdigest() for name in names}
-    prefix = f'pending-{BUILD}-'
+    prefix = 'pending-'
     for name in names:
         os.link(name, prefix + name)
 
@@ -109,7 +105,7 @@ def publish(notes):
             if name in assets:
                 if assets[name].get('digest') == expected[name]:
                     continue
-                rename(assets[name], f'previous-{BUILD}-{name}')
+                rename(assets[name], f'previous-{RUN}-{name}')
             rename(assets[prefix + name], name)
         verify(release(), expected)
         move_mirror(old, alpha)
@@ -119,7 +115,7 @@ def publish(notes):
         # Also handles a lost HTTP response after a successful metadata update.
         state = release()
         recover(state)
-        if moved and not published(state, BUILD):
+        if moved and not published(state, RUN):
             move_mirror(alpha, old)
     verify(release(), expected)
 

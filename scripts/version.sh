@@ -10,4 +10,4 @@ done
   printf 'Alpha=%s\nSmart=%s\nSS2022=%s\n' "$ALPHA" "$SMART" "$SS2022_COMMIT"
   printf 'Go=%s\nNDK=%s\n' "$GO_VERSION" "$NDK_VERSION"
   git ls-tree -r HEAD -- overlay patches scripts/prepare.sh scripts/build.sh
-} | sha256sum | cut -c1-12 | sed 's/^/alpha-/'
+} | sha256sum | cut -c1-7 | sed 's/^/alpha-/'
