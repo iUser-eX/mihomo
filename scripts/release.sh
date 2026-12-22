@@ -47,7 +47,7 @@ fi
 repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
 notes="Windows amd64-v3 · Linux amd64-v3 / arm64 · Android arm64-v8
 
-[Alpha ${ALPHA:0:7}](https://github.com/MetaCubeX/mihomo/commit/$ALPHA) · [Smart ${SMART:0:7}](https://github.com/vernesong/mihomo/commit/$SMART) · [SS2022 ${SS2022_COMMIT:0:7}](https://github.com/iUser-eX/sing-shadowsocks2/commit/$SS2022_COMMIT) · [Patches ${SOURCE_SHA:0:7}]($repo/commit/$SOURCE_SHA)
+[Alpha ${ALPHA:0:7}](https://github.com/MetaCubeX/mihomo/commit/$ALPHA) · [Smart ${SMART:0:7}](https://github.com/vernesong/mihomo/commit/$SMART) · [SS2022 ${SS2022_COMMIT:0:7}](https://github.com/iUser-eX/sing-shadowsocks2/commit/$SS2022_COMMIT) · [Custom ${SOURCE_SHA:0:7}]($repo/commit/$SOURCE_SHA)
 
 [Trigger]($repo/blob/$GITHUB_SHA/.github/workflows/build.yml) · [Workflow]($repo/blob/$SOURCE_SHA/.github/workflows/alpha.yml) · [Build]($repo/actions/runs/$GITHUB_RUN_ID)"
 OLD_ALPHA="$old" NOTES="$notes" python3 ../.ci/scripts/publish.py
