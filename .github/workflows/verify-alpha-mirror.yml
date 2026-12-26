@@ -1,0 +1,69 @@
+name: Verify Alpha mirror authorization
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-alpha-mirror.yml']
+permissions:
+  contents: write
+jobs:
+  verify:
+    if: github.repository == 'iUser-eX/mihomo' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: alpha-mirror
+      deployment: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Prepare isolated branch and tag for a workflow revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          gh auth setup-git
+          key="alpha-check-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          branch="refs/heads/$key"
+          tag="refs/tags/$key"
+          printf 'branch=%s\ntag=%s\n' "$branch" "$tag" >> "$GITHUB_ENV"
+          echo "# Test workflow revision $GITHUB_RUN_ID" >> .github/workflows/build.yml
+          git add .github/workflows/build.yml
+          target=$(git commit-tree "$(git write-tree)" -p HEAD -m 'Check upstream workflow update [skip ci]')
+          echo "target=$target" >> "$GITHUB_ENV"
+          git push --atomic --force-with-lease="$branch:" --force-with-lease="$tag:" origin "HEAD:$branch" "HEAD:$tag"
+      - name: Authorize the updated workflow on an isolated branch
+        env:
+          GH_TOKEN: ${{ secrets.ALPHA_WORKFLOW_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN"
+          staging="refs/heads/alpha-workflows-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          commit=$(git commit-tree "$target^{tree}" -p "$target" -m 'Stage upstream workflows for Alpha [skip ci]')
+          printf 'staging=%s\ncommit=%s\n' "$staging" "$commit" >> "$GITHUB_ENV"
+          git push --force-with-lease="$staging:" origin "$commit:$staging"
+      - name: Advance both test refs atomically with the built-in token
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git push --atomic --force-with-lease="$branch:$GITHUB_SHA" --force-with-lease="$tag:$GITHUB_SHA" origin "$target:$branch" "$target:$tag"
+          refs=$(git ls-remote origin "$branch" "$tag")
+          test "$(grep -c "^$target[[:space:]]" <<< "$refs")" = 2
+      - name: Remove and verify test refs
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for ref in "${staging:-}" "${branch:-}" "${tag:-}"; do
+            [[ -n $ref ]] || continue
+            [[ $ref == refs/heads/alpha-workflows-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT || $ref == refs/heads/alpha-check-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT || $ref == refs/tags/alpha-check-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT ]]
+            current=$(git ls-remote origin "$ref" | cut -f1)
+            [[ -n $current ]] || continue
+            [[ $current == "$GITHUB_SHA" || $current == "${target:-}" || $current == "${commit:-}" ]]
+            git push --force-with-lease="$ref:$current" origin ":$ref"
+            test -z "$(git ls-remote origin "$ref")"
+          done
