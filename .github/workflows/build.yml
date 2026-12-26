@@ -20,3 +20,10 @@ jobs:
       contents: write
       actions: write
     uses: iUser-eX/mihomo/.github/workflows/alpha.yml@build
+
+  stable:
+    needs: alpha
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: write
+    uses: iUser-eX/mihomo/.github/workflows/stable.yml@build
