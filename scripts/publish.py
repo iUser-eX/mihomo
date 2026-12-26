@@ -69,14 +69,6 @@ def verify(info, expected, prefix=''):
     return assets
 
 
-def move_mirror(old, alpha):
-    subprocess.run([
-        'git', 'push', '--atomic', f'--force-with-lease=refs/heads/Alpha:{old}',
-        f'--force-with-lease=refs/tags/{CHANNEL}:{old}', 'origin',
-        f'{alpha}:refs/heads/Alpha', f'{alpha}:refs/tags/{CHANNEL}',
-    ], check=True)
-
-
 def publish(notes):
     info = release()
     recover(info)
@@ -92,9 +84,6 @@ def publish(notes):
     for name in names:
         os.link(name, prefix + name)
 
-    alpha = os.environ['ALPHA']
-    old = os.environ['OLD_ALPHA']
-    moved = False
     try:
         gh('release', 'upload', CHANNEL, *(prefix + name for name in names))
         staged = release()
@@ -108,15 +97,11 @@ def publish(notes):
                 rename(assets[name], f'previous-{RUN}-{name}')
             rename(assets[prefix + name], name)
         verify(release(), expected)
-        move_mirror(old, alpha)
-        moved = old and old != alpha
         gh('release', 'edit', CHANNEL, '--prerelease', '--title', VERSION, '--notes', notes)
     finally:
         # Also handles a lost HTTP response after a successful metadata update.
         state = release()
         recover(state)
-        if moved and not published(state, RUN):
-            move_mirror(alpha, old)
     verify(release(), expected)
 
 

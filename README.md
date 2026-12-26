@@ -10,6 +10,6 @@ The [protocol sync](https://github.com/iUser-eX/sing-shadowsocks2/actions/workfl
 
 - `scripts/prepare.sh` merges Smart into Alpha in the runner workspace and applies `patches/` and `overlay/`.
 - `scripts/build.sh` checks dependencies and builds Windows amd64-v3, Linux amd64-v3 and arm64, and Android arm64-v8.
-- `scripts/release.sh` verifies the packages. `scripts/publish.py` updates the Alpha mirror and the [rolling release](https://github.com/iUser-eX/mihomo/releases/tag/Prerelease-Alpha).
+- `scripts/release.sh` verifies the packages. `scripts/publish.py` updates the [rolling release](https://github.com/iUser-eX/mihomo/releases/tag/Prerelease-Alpha).
 
-The release and the Actions run summary link each source commit and the build scripts. Earlier summaries retain those links after the rolling release advances. The `Alpha` branch tracks the upstream commit. The combined source is assembled only during the build.
+The release and the Actions run summary link each source commit and the build scripts. Earlier summaries retain those links after the rolling release advances. The combined source is assembled only during the build. The build fetches the upstream Alpha revision directly, so the fork does not need a second mirror branch or tag.

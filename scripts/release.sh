@@ -31,24 +31,11 @@ test "$(git rev-parse FETCH_HEAD)" = "$ALPHA"
 test "$(git ls-remote https://github.com/vernesong/mihomo.git refs/heads/Alpha | cut -f1)" = "$SMART"
 test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
 test "$(git ls-remote origin refs/heads/build | cut -f1)" = "$SOURCE_SHA"
-old=$(git ls-remote origin "refs/tags/$CHANNEL" | cut -f1)
-if [[ -n $old ]] && ! git merge-base --is-ancestor "$old" "$ALPHA" 2>/dev/null; then
-  # A rewritten upstream commit may be absent from the new history.
-  git fetch --no-tags origin refs/heads/Alpha
-  test "$(git rev-parse FETCH_HEAD)" = "$old"
-  previous=$(gh release view "$CHANNEL" --json body --jq .body)
-  [[ $previous == *"github.com/MetaCubeX/mihomo/commit/$old)"* ]]
-  git merge-base "$old" "$ALPHA" > /dev/null
-  if git merge-base --is-ancestor "$ALPHA" "$old"; then
-    echo '::error::Refusing to roll Alpha back to an earlier ancestor.'
-    exit 1
-  fi
-fi
 repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
 notes="Windows amd64-v3 · Linux amd64-v3 / arm64 · Android arm64-v8
 
 [Alpha ${ALPHA:0:7}](https://github.com/MetaCubeX/mihomo/commit/$ALPHA) · [Smart ${SMART:0:7}](https://github.com/vernesong/mihomo/commit/$SMART) · [SS2022 ${SS2022_COMMIT:0:7}](https://github.com/iUser-eX/sing-shadowsocks2/commit/$SS2022_COMMIT) · [Custom ${SOURCE_SHA:0:7}]($repo/commit/$SOURCE_SHA)
 
 [Trigger]($repo/blob/$GITHUB_SHA/.github/workflows/build.yml) · [Workflow]($repo/blob/$SOURCE_SHA/.github/workflows/alpha.yml) · [Build]($repo/actions/runs/$GITHUB_RUN_ID)"
-OLD_ALPHA="$old" NOTES="$notes" python3 ../.ci/scripts/publish.py
+NOTES="$notes" python3 ../.ci/scripts/publish.py
 printf '### %s\n\n%s\n' "$VERSION" "$notes" >> "$GITHUB_STEP_SUMMARY"
