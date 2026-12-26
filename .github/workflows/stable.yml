@@ -1,0 +1,40 @@
+name: Mirror official Mihomo tags
+
+on:
+  workflow_call:
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    if: github.repository == 'iUser-eX/mihomo' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Copy missing official version tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          upstream=https://github.com/MetaCubeX/mihomo.git
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git ls-remote --refs origin 'refs/tags/v*' > current
+          git ls-remote --refs "$upstream" 'refs/tags/v*' > official
+          grep -E '[[:space:]]refs/tags/v[0-9]+[.][0-9]+[.][0-9]+$' official > stable
+          awk 'FILENAME == "current" { known[$2] = $1; next }
+               !($2 in known) { print; next }
+               known[$2] != $1 { print "::error::Conflicting tag " $2 > "/dev/stderr"; exit 1 }' current stable > missing
+          if [[ ! -s missing ]]; then
+            echo 'Official version tags are current.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # Use GITHUB_TOKEN to avoid triggering upstream's v* build workflows.
+          mapfile -t tags < <(awk '{ print $2 ":" $2 }' missing)
+          git fetch --no-tags "$upstream" "${tags[@]}"
+          git ls-remote --refs . 'refs/tags/v*' | diff -u missing -
+          gh auth setup-git
+          git push --atomic origin "${tags[@]}"
+          git tag -l >> "$GITHUB_STEP_SUMMARY"

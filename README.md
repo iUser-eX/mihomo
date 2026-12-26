@@ -16,4 +16,6 @@ The build fetches Alpha directly from MetaCubeX and assembles the combined sourc
 
 After publication, `scripts/mirror.sh` moves `Alpha` and `Prerelease-Alpha` together to the published MetaCubeX commit. Scheduled checks retry a lagging mirror independently of the build. Divergent history requires review.
 
+The [tag mirror](.github/workflows/stable.yml) copies missing official `vX.Y.Z` tags. [Stable downloads](https://github.com/MetaCubeX/mihomo/releases/latest) stay upstream. The fork publishes custom builds on Alpha only.
+
 For upstream workflow changes, set `ALPHA_WORKFLOW_TOKEN` in the `alpha-mirror` environment restricted to `main`. Scope the fine-grained token to this repository with Contents and Workflows write access. It authorizes the new workflow files on a temporary branch with `[skip ci]`. Only the built-in `GITHUB_TOKEN` pushes the release refs so upstream push workflows stay idle.
