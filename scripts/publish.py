@@ -69,11 +69,29 @@ def verify(info, expected, prefix=''):
     return assets
 
 
+def check_alpha_revision(body, alpha):
+    # The rolling tag stays fixed. The release notes identify the published source.
+    revisions = re.findall(r'\(https://github\.com/MetaCubeX/mihomo/commit/([0-9a-f]{40})\)', body or '')
+    if len(revisions) != 1:
+        raise ValueError('Expected one upstream Alpha commit link in the current release')
+    previous = revisions[0]
+    if previous == alpha:
+        return
+
+    # After a force-push the previous commit may be outside the fetched history.
+    if subprocess.run(['git', 'cat-file', '-e', previous]).returncode:
+        subprocess.run(['git', 'fetch', '--no-tags', 'https://github.com/MetaCubeX/mihomo.git', previous], check=True)
+    base = subprocess.check_output(['git', 'merge-base', previous, alpha], text=True).strip()
+    if base == alpha:
+        raise ValueError('Refusing to roll Alpha back to an earlier ancestor')
+
+
 def publish(notes):
     info = release()
     recover(info)
     if published(info, RUN):
         return
+    check_alpha_revision(info['body'], os.environ['ALPHA'])
 
     packages = sorted(p.name for p in Path.cwd().iterdir() if ARCHIVE.fullmatch(p.name))
     if len(packages) != 4 or not all(f'-{VERSION}.' in name for name in packages):
