@@ -70,7 +70,7 @@ def verify(info, expected, prefix=''):
 
 
 def check_alpha_revision(body, alpha):
-    # The rolling tag stays fixed. The release notes identify the published source.
+    # A failed mirror sync can leave the tag behind the published release.
     revisions = re.findall(r'\(https://github\.com/MetaCubeX/mihomo/commit/([0-9a-f]{40})\)', body or '')
     if len(revisions) != 1:
         raise ValueError('Expected one upstream Alpha commit link in the current release')

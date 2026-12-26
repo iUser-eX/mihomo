@@ -22,6 +22,7 @@ jobs:
       version: ${{ steps.source.outputs.version }}
       alpha: ${{ steps.source.outputs.alpha }}
       smart: ${{ steps.source.outputs.smart }}
+      mirror: ${{ steps.source.outputs.mirror }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -40,10 +41,13 @@ jobs:
           SMART=$(gh api repos/vernesong/mihomo/commits/Alpha --jq .sha)
           export ALPHA SMART
           version=$(bash scripts/version.sh)
+          echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+          echo "alpha=$ALPHA" >> "$GITHUB_OUTPUT"
           if [[ $GITHUB_EVENT_NAME != workflow_dispatch ]]; then
             release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$CHANNEL")
-            if jq -e --arg version "$version" '
+            if jq -e --arg version "$version" --arg alpha "$ALPHA" '
               .name == $version and .prerelease and (.draft | not) and
+              (.body | contains("https://github.com/MetaCubeX/mihomo/commit/\($alpha)")) and
               all(.assets[]; .state == "uploaded" and .size > 0) and
               ([.assets[].name] | sort) == ([
                 "SHA256SUMS", "version.txt", "mihomo-windows-amd64-v3-\($version).zip",
@@ -51,11 +55,13 @@ jobs:
                 "mihomo-android-arm64-v8-\($version).gz"
               ] | sort)' <<< "$release" > /dev/null; then
               echo "$version is current." >> "$GITHUB_STEP_SUMMARY"
+              refs=$(git ls-remote origin refs/heads/Alpha "refs/tags/$CHANNEL")
+              if [[ $(grep -c "^$ALPHA[[:space:]]" <<< "$refs") != 2 ]]; then
+                echo 'mirror=true' >> "$GITHUB_OUTPUT"
+              fi
               exit 0
             fi
           fi
-          echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
-          echo "alpha=$ALPHA" >> "$GITHUB_OUTPUT"
           echo "smart=$SMART" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
@@ -147,11 +153,35 @@ jobs:
           merge-multiple: true
           path: dist
 
-      - name: Sync Alpha and publish the verified build
+      - name: Publish the verified build
         env:
           GH_TOKEN: ${{ github.token }}
         working-directory: dist
         run: bash ../.ci/scripts/release.sh
+
+  mirror:
+    needs: [resolve, publish]
+    if: >-
+      !cancelled() && needs.resolve.result == 'success' &&
+      (needs.publish.result == 'success' || needs.resolve.outputs.mirror == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    environment:
+      name: alpha-mirror
+      deployment: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.resolve.outputs.source_sha }}
+          persist-credentials: false
+      - name: Sync the Alpha branch and rolling tag to the published revision
+        env:
+          ALPHA: ${{ needs.resolve.outputs.alpha }}
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_TOKEN: ${{ secrets.ALPHA_WORKFLOW_TOKEN }}
+        run: bash scripts/mirror.sh
 
   cleanup:
     needs: publish

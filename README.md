@@ -12,4 +12,8 @@ The [protocol sync](https://github.com/iUser-eX/sing-shadowsocks2/actions/workfl
 - `scripts/build.sh` checks dependencies and builds Windows amd64-v3, Linux amd64-v3 and arm64, and Android arm64-v8.
 - `scripts/release.sh` verifies the packages. `scripts/publish.py` updates the [rolling release](https://github.com/iUser-eX/mihomo/releases/tag/Prerelease-Alpha).
 
-The build fetches Alpha directly from MetaCubeX and assembles the combined source in the runner. The release and the Actions run summary link each source commit and the build scripts. The publisher checks the previous Alpha link in the release notes to prevent a rollback. The fork's `Alpha` branch and `Prerelease-Alpha` tag stay fixed. Use the links in the release notes to identify the source of each build.
+The build fetches Alpha directly from MetaCubeX and assembles the combined source in the runner. The release and the Actions run summary link each source commit and the build scripts. The publisher checks the previous Alpha link in the release notes to prevent a rollback.
+
+After publication, `scripts/mirror.sh` moves `Alpha` and `Prerelease-Alpha` together to the published MetaCubeX commit. Scheduled checks retry a lagging mirror independently of the build. Divergent history requires review.
+
+For upstream workflow changes, set `ALPHA_WORKFLOW_TOKEN` in the `alpha-mirror` environment restricted to `main`. Scope the fine-grained token to this repository with Contents and Workflows write access. It authorizes the new workflow files on a temporary branch with `[skip ci]`. Only the built-in `GITHUB_TOKEN` pushes the release refs so upstream push workflows stay idle.
