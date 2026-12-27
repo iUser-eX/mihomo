@@ -504,7 +504,7 @@ index 74fe644c..e1ac266f 100644
 +}
 diff --git a/component/proxydialer/byname_test.go b/component/proxydialer/byname_test.go
 new file mode 100644
-index 00000000..6aebbddd
+index 00000000..33cc03c1
 --- /dev/null
 +++ b/component/proxydialer/byname_test.go
 @@ -0,0 +1,143 @@
@@ -624,7 +624,7 @@ index 00000000..6aebbddd
 +		want         string
 +	}{
 +		{name: "missing provider", providerName: "missing", proxyName: "front", want: "proxy provider [missing] not found"},
-+		{name: "missing node", providerName: "local", proxyName: "absent", want: "proxyName[absent] not found in provider [local]"},
++		{name: "missing node", providerName: "local", proxyName: "absent", want: "proxy not found in provider: proxyName[absent] in provider [local]"},
 +		{name: "ambiguous node", providerName: "local", proxyName: "front", want: "proxyName[front] is ambiguous in provider [local]"},
 +	}
 +	for _, test := range tests {
