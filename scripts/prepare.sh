@@ -12,4 +12,5 @@ if grep -Fq 'tls.BuildWebsocketHandshakeState(uConn)' adapter/adapter.go; then
   git apply .ci/patches/smart.patch
 fi
 git apply .ci/patches/updater.patch
+git apply .ci/patches/dialer-provider.patch
 cp -R .ci/overlay/. .
