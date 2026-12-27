@@ -350,7 +350,7 @@ index deca249b..b871a4de 100644
  	return info
  }
 diff --git a/component/proxydialer/byname.go b/component/proxydialer/byname.go
-index 74fe644c..0a77b510 100644
+index 74fe644c..42432518 100644
 --- a/component/proxydialer/byname.go
 +++ b/component/proxydialer/byname.go
 @@ -2,11 +2,14 @@ package proxydialer
@@ -380,10 +380,10 @@ index 74fe644c..0a77b510 100644
  type byNameProxyDialer struct {
 -	proxyName string
 -	tunnel    C.Tunnel
-+	proxyName    string
-+	providerName string
++	proxyName     string
++	providerName  string
 +	ownerProvider string
-+	tunnel       C.Tunnel
++	tunnel        C.Tunnel
  }
  
 -func (d byNameProxyDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
@@ -691,7 +691,7 @@ index a993c153..78678be2 100644
  	}
  
 diff --git a/config/utils.go b/config/utils.go
-index ed460514..c5d26f95 100644
+index ed460514..4eb34f15 100644
 --- a/config/utils.go
 +++ b/config/utils.go
 @@ -2,6 +2,7 @@ package config
@@ -741,9 +741,9 @@ index ed460514..c5d26f95 100644
  			// validate each dialer-proxy reference
  			_, exist := proxies[dialerProxy]
  			if !exist {
-+				// Provider proxies are resolved at dial time because remote and file
-+				// providers may not have completed their first update yet.
-+				if len(providers) > 0 {
++				// Provider-backed proxies are resolved at dial time because remote
++				// and file providers may not have completed their first update yet.
++				if proxy.ProxyInfo().ProviderName != "" {
 +					continue
 +				}
  				return fmt.Errorf("proxy [%s] dialer-proxy [%s] not found", name, dialerProxy)
@@ -858,16 +858,17 @@ index 1741b19f..593abb63 100644
  
  type ProxyAdapter interface {
 diff --git a/docs/config.yaml b/docs/config.yaml
-index 65733592..da4b9434 100644
+index 65733592..51cf72ee 100644
 --- a/docs/config.yaml
 +++ b/docs/config.yaml
-@@ -1315,6 +1315,9 @@ proxies: # socks5
+@@ -1315,6 +1315,10 @@ proxies: # socks5
      #   congestion-controller: cubic # TCP congestion controller: cubic, reno, bbr, or bbr3; ignored by gVisor
      # 一个出站代理的标识。当值不为空时，将使用指定的 proxy 发出连接
      # dialer-proxy: "ss1"
-+    # 如果前置代理位于动态 proxy-provider 中，使用精确节点名并指定 provider，避免额外创建选择组
-+    # dialer-proxy-provider: "local"
++    # 前置节点可直接按精确名称自动查找，provider 按名称排序；当前节点所属 provider 会自动排除
 +    # dialer-proxy: "HK-01"
++    # 需要锁定来源时，可用 provider/节点名；也可以锁定静态代理组名
++    # dialer-proxy: "local/HK-01"
      # remote-dns-resolve: true # 强制 dns 远程解析，默认值为 false
      # dns: [ 1.1.1.1, 8.8.8.8 ] # 仅在 remote-dns-resolve 为 true 时生效
      # refresh-server-ip-interval: 60 # 重新解析server ip的间隔，单位为秒，默认值为0即仅第一次链接时解析server域名，仅应在server域名对应的IP会发生变化时启用该选项（如家宽ddns）
