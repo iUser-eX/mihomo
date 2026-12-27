@@ -350,7 +350,7 @@ index deca249b..b871a4de 100644
  	return info
  }
 diff --git a/component/proxydialer/byname.go b/component/proxydialer/byname.go
-index 74fe644c..42432518 100644
+index 74fe644c..e1ac266f 100644
 --- a/component/proxydialer/byname.go
 +++ b/component/proxydialer/byname.go
 @@ -2,11 +2,14 @@ package proxydialer
@@ -408,7 +408,7 @@ index 74fe644c..42432518 100644
 +		providers := providerTunnel.Providers()
 +		providerNames := make([]string, 0, len(providers))
 +		for name := range providers {
-+			if name != d.ownerProvider {
++			if name != d.ownerProvider && name != "default" {
 +				providerNames = append(providerNames, name)
 +			}
 +		}
@@ -504,10 +504,10 @@ index 74fe644c..42432518 100644
 +}
 diff --git a/component/proxydialer/byname_test.go b/component/proxydialer/byname_test.go
 new file mode 100644
-index 00000000..c1a7ecf4
+index 00000000..6aebbddd
 --- /dev/null
 +++ b/component/proxydialer/byname_test.go
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,143 @@
 +package proxydialer
 +
 +import (
@@ -583,6 +583,7 @@ index 00000000..c1a7ecf4
 +			"chain": &providerTargetProvider{proxies: []C.Proxy{chainNode}},
 +			"qimao": &providerTargetProvider{proxies: []C.Proxy{qimaoNode}},
 +			"local": &providerTargetProvider{proxies: []C.Proxy{localNode}},
++			"default": &providerTargetProvider{proxies: []C.Proxy{&providerTargetProxy{name: "front"}}},
 +		},
 +	}
 +	dialer := byNameProxyDialer{proxyName: "front", ownerProvider: "chain", tunnel: tunnel}
