@@ -1,31 +1,17 @@
 diff --git a/adapter/adapter.go b/adapter/adapter.go
-index 422232b3..a18ea761 100644
+index 422232b3..f20960b7 100644
 --- a/adapter/adapter.go
 +++ b/adapter/adapter.go
-@@ -157,6 +157,9 @@ func (p *Proxy) MarshalJSON() ([]byte, error) {
+@@ -157,7 +157,6 @@ func (p *Proxy) MarshalJSON() ([]byte, error) {
  	mapping["routing-mark"] = proxyInfo.RoutingMark
  	mapping["provider-name"] = proxyInfo.ProviderName
  	mapping["dialer-proxy"] = proxyInfo.DialerProxy
-+	if proxyInfo.DialerProxyProvider != "" {
-+		mapping["dialer-proxy-provider"] = proxyInfo.DialerProxyProvider
-+	}
- 
+-
  	return json.Marshal(mapping)
  }
-diff --git a/adapter/outbound/anytls.go b/adapter/outbound/anytls.go
-index 99786614..9c16b9b5 100644
---- a/adapter/outbound/anytls.go
-+++ b/adapter/outbound/anytls.go
-@@ -82,6 +82,7 @@ func (t *AnyTLS) SupportUOT() bool {
- // ProxyInfo implements C.ProxyAdapter
- func (t *AnyTLS) ProxyInfo() C.ProxyInfo {
- 	info := t.Base.ProxyInfo()
-+	info.DialerProxyProvider = t.option.DialerProxyProvider
- 	info.DialerProxy = t.option.DialerProxy
- 	return info
- }
+ 
 diff --git a/adapter/outbound/base.go b/adapter/outbound/base.go
-index d6942ba0..20297de3 100644
+index d6942ba0..e1a12273 100644
 --- a/adapter/outbound/base.go
 +++ b/adapter/outbound/base.go
 @@ -6,6 +6,7 @@ import (
@@ -36,35 +22,11 @@ index d6942ba0..20297de3 100644
  	"sync"
  	"syscall"
  
-@@ -191,12 +192,13 @@ func (b *Base) Close() error {
- }
- 
- type BasicOption struct {
--	TFO         bool        `proxy:"tfo,omitempty"`
--	MPTCP       bool        `proxy:"mptcp,omitempty"`
--	Interface   string      `proxy:"interface-name,omitempty"`
--	RoutingMark int         `proxy:"routing-mark,omitempty"`
--	IPVersion   C.DNSPrefer `proxy:"ip-version,omitempty"`
--	DialerProxy string      `proxy:"dialer-proxy,omitempty"` // don't apply this option into groups, but can set a group name in a proxy
-+	TFO                 bool        `proxy:"tfo,omitempty"`
-+	MPTCP               bool        `proxy:"mptcp,omitempty"`
-+	Interface           string      `proxy:"interface-name,omitempty"`
-+	RoutingMark         int         `proxy:"routing-mark,omitempty"`
-+	IPVersion           C.DNSPrefer `proxy:"ip-version,omitempty"`
-+	DialerProxy         string      `proxy:"dialer-proxy,omitempty"`          // don't apply this option into groups, but can set a group name in a proxy
-+	DialerProxyProvider string      `proxy:"dialer-proxy-provider,omitempty"` // Resolve dialer-proxy from one named proxy provider.
- 
- 	//
- 	// The following parameters are used internally, assign value by the structure decoder are disallowed
-@@ -209,8 +211,14 @@ type BasicOption struct {
- func (b *BasicOption) NewDialer(opts []dialer.Option) C.Dialer {
+@@ -210,7 +211,11 @@ func (b *BasicOption) NewDialer(opts []dialer.Option) C.Dialer {
  	cDialer := b.DialerForAPI
  	if cDialer == nil {
--		if b.DialerProxy != "" {
+ 		if b.DialerProxy != "" {
 -			cDialer = proxydialer.NewByName(b.DialerProxy, b.NewTunnel())
-+		if b.DialerProxyProvider != "" {
-+			cDialer = proxydialer.NewByProviderName(b.DialerProxyProvider, b.DialerProxy, b.NewTunnel())
-+		} else if b.DialerProxy != "" {
 +			if providerName, proxyName, explicit := strings.Cut(b.DialerProxy, "/"); explicit {
 +				cDialer = proxydialer.NewByProviderName(providerName, proxyName, b.NewTunnel())
 +			} else {
@@ -73,282 +35,6 @@ index d6942ba0..20297de3 100644
  		} else {
  			cDialer = dialer.NewDialer(opts...)
  		}
-diff --git a/adapter/outbound/easytier.go b/adapter/outbound/easytier.go
-index 23962e6f..ef4d3a60 100644
---- a/adapter/outbound/easytier.go
-+++ b/adapter/outbound/easytier.go
-@@ -506,6 +506,7 @@ func (e *EasyTier) ResolveUDP(ctx context.Context, metadata *C.Metadata) error {
- 
- func (e *EasyTier) ProxyInfo() C.ProxyInfo {
- 	info := e.Base.ProxyInfo()
-+	info.DialerProxyProvider = e.option.DialerProxyProvider
- 	info.DialerProxy = e.option.DialerProxy
- 	return info
- }
-diff --git a/adapter/outbound/gost_relay.go b/adapter/outbound/gost_relay.go
-index 2eb92c8b..c5b4b3f9 100644
---- a/adapter/outbound/gost_relay.go
-+++ b/adapter/outbound/gost_relay.go
-@@ -71,6 +71,7 @@ func (g *GostRelay) ListenPacketContext(ctx context.Context, metadata *C.Metadat
- 
- func (g *GostRelay) ProxyInfo() C.ProxyInfo {
- 	info := g.Base.ProxyInfo()
-+	info.DialerProxyProvider = g.option.DialerProxyProvider
- 	info.DialerProxy = g.option.DialerProxy
- 	info.SMUX = g.option.Mux
- 	return info
-diff --git a/adapter/outbound/http.go b/adapter/outbound/http.go
-index b5972c59..edfb4251 100644
---- a/adapter/outbound/http.go
-+++ b/adapter/outbound/http.go
-@@ -84,6 +84,7 @@ func (h *Http) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Conn,
- // ProxyInfo implements C.ProxyAdapter
- func (h *Http) ProxyInfo() C.ProxyInfo {
- 	info := h.Base.ProxyInfo()
-+	info.DialerProxyProvider = h.option.DialerProxyProvider
- 	info.DialerProxy = h.option.DialerProxy
- 	return info
- }
-diff --git a/adapter/outbound/hysteria.go b/adapter/outbound/hysteria.go
-index 26032953..65161fa7 100644
---- a/adapter/outbound/hysteria.go
-+++ b/adapter/outbound/hysteria.go
-@@ -94,6 +94,7 @@ func (h *Hysteria) genHdc(ctx context.Context) hyUtils.PacketDialer {
- // ProxyInfo implements C.ProxyAdapter
- func (h *Hysteria) ProxyInfo() C.ProxyInfo {
- 	info := h.Base.ProxyInfo()
-+	info.DialerProxyProvider = h.option.DialerProxyProvider
- 	info.DialerProxy = h.option.DialerProxy
- 	return info
- }
-diff --git a/adapter/outbound/hysteria2.go b/adapter/outbound/hysteria2.go
-index 4731611f..8899822e 100644
---- a/adapter/outbound/hysteria2.go
-+++ b/adapter/outbound/hysteria2.go
-@@ -122,6 +122,7 @@ func (h *Hysteria2) Close() error {
- // ProxyInfo implements C.ProxyAdapter
- func (h *Hysteria2) ProxyInfo() C.ProxyInfo {
- 	info := h.Base.ProxyInfo()
-+	info.DialerProxyProvider = h.option.DialerProxyProvider
- 	info.DialerProxy = h.option.DialerProxy
- 	return info
- }
-diff --git a/adapter/outbound/masque.go b/adapter/outbound/masque.go
-index fd624b94..520d783a 100644
---- a/adapter/outbound/masque.go
-+++ b/adapter/outbound/masque.go
-@@ -561,6 +561,7 @@ func (w *Masque) ResolveUDP(ctx context.Context, metadata *C.Metadata) error {
- // ProxyInfo implements C.ProxyAdapter
- func (w *Masque) ProxyInfo() C.ProxyInfo {
- 	info := w.Base.ProxyInfo()
-+	info.DialerProxyProvider = w.option.DialerProxyProvider
- 	info.DialerProxy = w.option.DialerProxy
- 	return info
- }
-diff --git a/adapter/outbound/mieru.go b/adapter/outbound/mieru.go
-index 9f4e82d6..fe5ea86f 100644
---- a/adapter/outbound/mieru.go
-+++ b/adapter/outbound/mieru.go
-@@ -107,6 +107,7 @@ func (m *Mieru) SupportUOT() bool {
- // ProxyInfo implements C.ProxyAdapter
- func (m *Mieru) ProxyInfo() C.ProxyInfo {
- 	info := m.Base.ProxyInfo()
-+	info.DialerProxyProvider = m.option.DialerProxyProvider
- 	info.DialerProxy = m.option.DialerProxy
- 	return info
- }
-diff --git a/adapter/outbound/openvpn.go b/adapter/outbound/openvpn.go
-index 3c7b1e63..445c61d8 100644
---- a/adapter/outbound/openvpn.go
-+++ b/adapter/outbound/openvpn.go
-@@ -225,6 +225,7 @@ func (o *OpenVPN) resolveUDP(ctx context.Context, metadata *C.Metadata, r resolv
- 
- func (o *OpenVPN) ProxyInfo() C.ProxyInfo {
- 	info := o.Base.ProxyInfo()
-+	info.DialerProxyProvider = o.option.DialerProxyProvider
- 	info.DialerProxy = o.option.DialerProxy
- 	return info
- }
-diff --git a/adapter/outbound/shadowquic.go b/adapter/outbound/shadowquic.go
-index 8fefe367..099bc863 100644
---- a/adapter/outbound/shadowquic.go
-+++ b/adapter/outbound/shadowquic.go
-@@ -79,6 +79,7 @@ func (s *ShadowQuic) Close() error {
- 
- func (s *ShadowQuic) ProxyInfo() C.ProxyInfo {
- 	info := s.Base.ProxyInfo()
-+	info.DialerProxyProvider = s.option.DialerProxyProvider
- 	info.DialerProxy = s.option.DialerProxy
- 	return info
- }
-diff --git a/adapter/outbound/shadowsocks.go b/adapter/outbound/shadowsocks.go
-index 9ca0bdc1..5886d6d6 100644
---- a/adapter/outbound/shadowsocks.go
-+++ b/adapter/outbound/shadowsocks.go
-@@ -282,6 +282,7 @@ func (ss *ShadowSocks) ListenPacketContext(ctx context.Context, metadata *C.Meta
- // ProxyInfo implements C.ProxyAdapter
- func (ss *ShadowSocks) ProxyInfo() C.ProxyInfo {
- 	info := ss.Base.ProxyInfo()
-+	info.DialerProxyProvider = ss.option.DialerProxyProvider
- 	info.DialerProxy = ss.option.DialerProxy
- 	return info
- }
-diff --git a/adapter/outbound/shadowsocksr.go b/adapter/outbound/shadowsocksr.go
-index fd386a8a..dc0c75e8 100644
---- a/adapter/outbound/shadowsocksr.go
-+++ b/adapter/outbound/shadowsocksr.go
-@@ -102,6 +102,7 @@ func (ssr *ShadowSocksR) ListenPacketContext(ctx context.Context, metadata *C.Me
- // ProxyInfo implements C.ProxyAdapter
- func (ssr *ShadowSocksR) ProxyInfo() C.ProxyInfo {
- 	info := ssr.Base.ProxyInfo()
-+	info.DialerProxyProvider = ssr.option.DialerProxyProvider
- 	info.DialerProxy = ssr.option.DialerProxy
- 	return info
- }
-diff --git a/adapter/outbound/snell.go b/adapter/outbound/snell.go
-index 7452d0cd..48922b66 100644
---- a/adapter/outbound/snell.go
-+++ b/adapter/outbound/snell.go
-@@ -167,6 +167,7 @@ func (s *Snell) SupportUOT() bool {
- // ProxyInfo implements C.ProxyAdapter
- func (s *Snell) ProxyInfo() C.ProxyInfo {
- 	info := s.Base.ProxyInfo()
-+	info.DialerProxyProvider = s.option.DialerProxyProvider
- 	info.DialerProxy = s.option.DialerProxy
- 	return info
- }
-diff --git a/adapter/outbound/socks5.go b/adapter/outbound/socks5.go
-index 7f3f111f..6a827973 100644
---- a/adapter/outbound/socks5.go
-+++ b/adapter/outbound/socks5.go
-@@ -158,6 +158,7 @@ func (ss *Socks5) ListenPacketContext(ctx context.Context, metadata *C.Metadata)
- // ProxyInfo implements C.ProxyAdapter
- func (ss *Socks5) ProxyInfo() C.ProxyInfo {
- 	info := ss.Base.ProxyInfo()
-+	info.DialerProxyProvider = ss.option.DialerProxyProvider
- 	info.DialerProxy = ss.option.DialerProxy
- 	return info
- }
-diff --git a/adapter/outbound/ssh.go b/adapter/outbound/ssh.go
-index 325e7239..afcfca33 100644
---- a/adapter/outbound/ssh.go
-+++ b/adapter/outbound/ssh.go
-@@ -117,6 +117,7 @@ func (c closeOnWriteErrorConn) Write(p []byte) (int, error) {
- // ProxyInfo implements C.ProxyAdapter
- func (s *Ssh) ProxyInfo() C.ProxyInfo {
- 	info := s.Base.ProxyInfo()
-+	info.DialerProxyProvider = s.option.DialerProxyProvider
- 	info.DialerProxy = s.option.DialerProxy
- 	return info
- }
-diff --git a/adapter/outbound/sudoku.go b/adapter/outbound/sudoku.go
-index ef4f2743..934af60d 100644
---- a/adapter/outbound/sudoku.go
-+++ b/adapter/outbound/sudoku.go
-@@ -154,6 +154,7 @@ func (s *Sudoku) SupportUOT() bool {
- // ProxyInfo implements C.ProxyAdapter
- func (s *Sudoku) ProxyInfo() C.ProxyInfo {
- 	info := s.Base.ProxyInfo()
-+	info.DialerProxyProvider = s.option.DialerProxyProvider
- 	info.DialerProxy = s.option.DialerProxy
- 	return info
- }
-diff --git a/adapter/outbound/tailscale.go b/adapter/outbound/tailscale.go
-index 7105c62d..6a2e95cd 100644
---- a/adapter/outbound/tailscale.go
-+++ b/adapter/outbound/tailscale.go
-@@ -470,6 +470,7 @@ func (t tailscaleDNSTransport) ExchangeContext(ctx context.Context, msg *D.Msg)
- 
- func (t *Tailscale) ProxyInfo() C.ProxyInfo {
- 	info := t.Base.ProxyInfo()
-+	info.DialerProxyProvider = t.option.DialerProxyProvider
- 	info.DialerProxy = t.option.DialerProxy
- 	return info
- }
-diff --git a/adapter/outbound/trojan.go b/adapter/outbound/trojan.go
-index d581e80a..b823282d 100644
---- a/adapter/outbound/trojan.go
-+++ b/adapter/outbound/trojan.go
-@@ -265,6 +265,7 @@ func (t *Trojan) SupportUOT() bool {
- // ProxyInfo implements C.ProxyAdapter
- func (t *Trojan) ProxyInfo() C.ProxyInfo {
- 	info := t.Base.ProxyInfo()
-+	info.DialerProxyProvider = t.option.DialerProxyProvider
- 	info.DialerProxy = t.option.DialerProxy
- 	return info
- }
-diff --git a/adapter/outbound/trusttunnel.go b/adapter/outbound/trusttunnel.go
-index 81f784da..e13ebc29 100644
---- a/adapter/outbound/trusttunnel.go
-+++ b/adapter/outbound/trusttunnel.go
-@@ -75,6 +75,7 @@ func (t *TrustTunnel) SupportUOT() bool {
- // ProxyInfo implements C.ProxyAdapter
- func (t *TrustTunnel) ProxyInfo() C.ProxyInfo {
- 	info := t.Base.ProxyInfo()
-+	info.DialerProxyProvider = t.option.DialerProxyProvider
- 	info.DialerProxy = t.option.DialerProxy
- 	return info
- }
-diff --git a/adapter/outbound/tuic.go b/adapter/outbound/tuic.go
-index d445a116..906b1389 100644
---- a/adapter/outbound/tuic.go
-+++ b/adapter/outbound/tuic.go
-@@ -129,6 +129,7 @@ func (t *Tuic) dial(ctx context.Context) (quicConn *quic.Conn, err error) {
- // ProxyInfo implements C.ProxyAdapter
- func (t *Tuic) ProxyInfo() C.ProxyInfo {
- 	info := t.Base.ProxyInfo()
-+	info.DialerProxyProvider = t.option.DialerProxyProvider
- 	info.DialerProxy = t.option.DialerProxy
- 	return info
- }
-diff --git a/adapter/outbound/vless.go b/adapter/outbound/vless.go
-index 6baddf64..454db501 100644
---- a/adapter/outbound/vless.go
-+++ b/adapter/outbound/vless.go
-@@ -413,6 +413,7 @@ func (v *Vless) SupportUOT() bool {
- // ProxyInfo implements C.ProxyAdapter
- func (v *Vless) ProxyInfo() C.ProxyInfo {
- 	info := v.Base.ProxyInfo()
-+	info.DialerProxyProvider = v.option.DialerProxyProvider
- 	info.DialerProxy = v.option.DialerProxy
- 	return info
- }
-diff --git a/adapter/outbound/vmess.go b/adapter/outbound/vmess.go
-index 04a53af1..0197f4dd 100644
---- a/adapter/outbound/vmess.go
-+++ b/adapter/outbound/vmess.go
-@@ -447,6 +447,7 @@ func (v *Vmess) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (
- // ProxyInfo implements C.ProxyAdapter
- func (v *Vmess) ProxyInfo() C.ProxyInfo {
- 	info := v.Base.ProxyInfo()
-+	info.DialerProxyProvider = v.option.DialerProxyProvider
- 	info.DialerProxy = v.option.DialerProxy
- 	return info
- }
-diff --git a/adapter/outbound/wireguard.go b/adapter/outbound/wireguard.go
-index 54a671e8..18531ba2 100644
---- a/adapter/outbound/wireguard.go
-+++ b/adapter/outbound/wireguard.go
-@@ -877,6 +877,7 @@ func (w *WireGuard) ResolveUDP(ctx context.Context, metadata *C.Metadata) error
- // ProxyInfo implements C.ProxyAdapter
- func (w *WireGuard) ProxyInfo() C.ProxyInfo {
- 	info := w.Base.ProxyInfo()
-+	info.DialerProxyProvider = w.option.DialerProxyProvider
- 	info.DialerProxy = w.option.DialerProxy
- 	return info
- }
-diff --git a/adapter/outbound/zerotier.go b/adapter/outbound/zerotier.go
-index deca249b..b871a4de 100644
---- a/adapter/outbound/zerotier.go
-+++ b/adapter/outbound/zerotier.go
-@@ -1330,6 +1330,7 @@ func (z *ZeroTier) ResolveUDP(ctx context.Context, metadata *C.Metadata) error {
- 
- func (z *ZeroTier) ProxyInfo() C.ProxyInfo {
- 	info := z.Base.ProxyInfo()
-+	info.DialerProxyProvider = z.option.DialerProxyProvider
- 	info.DialerProxy = z.option.DialerProxy
- 	return info
- }
 diff --git a/component/proxydialer/byname.go b/component/proxydialer/byname.go
 index 74fe644c..e1ac266f 100644
 --- a/component/proxydialer/byname.go
@@ -504,7 +190,7 @@ index 74fe644c..e1ac266f 100644
 +}
 diff --git a/component/proxydialer/byname_test.go b/component/proxydialer/byname_test.go
 new file mode 100644
-index 00000000..33cc03c1
+index 00000000..0df3f229
 --- /dev/null
 +++ b/component/proxydialer/byname_test.go
 @@ -0,0 +1,143 @@
@@ -580,9 +266,9 @@ index 00000000..33cc03c1
 +	tunnel := &providerTargetTunnel{
 +		proxies: map[string]C.Proxy{},
 +		providers: map[string]P.ProxyProvider{
-+			"chain": &providerTargetProvider{proxies: []C.Proxy{chainNode}},
-+			"qimao": &providerTargetProvider{proxies: []C.Proxy{qimaoNode}},
-+			"local": &providerTargetProvider{proxies: []C.Proxy{localNode}},
++			"chain":   &providerTargetProvider{proxies: []C.Proxy{chainNode}},
++			"qimao":   &providerTargetProvider{proxies: []C.Proxy{qimaoNode}},
++			"local":   &providerTargetProvider{proxies: []C.Proxy{localNode}},
 +			"default": &providerTargetProvider{proxies: []C.Proxy{&providerTargetProxy{name: "front"}}},
 +		},
 +	}
@@ -692,18 +378,15 @@ index a993c153..78678be2 100644
  	}
  
 diff --git a/config/utils.go b/config/utils.go
-index ed460514..4eb34f15 100644
+index ed460514..5283ee8b 100644
 --- a/config/utils.go
 +++ b/config/utils.go
-@@ -2,6 +2,7 @@ package config
- 
- import (
- 	"fmt"
-+	"strings"
- 	"net"
+@@ -6,10 +6,12 @@ import (
  	"net/netip"
  	"os"
-@@ -10,6 +11,7 @@ import (
+ 	"strconv"
++	"strings"
+ 
  	"github.com/metacubex/mihomo/adapter/outboundgroup"
  	"github.com/metacubex/mihomo/common/structure"
  	C "github.com/metacubex/mihomo/constant"
@@ -711,7 +394,7 @@ index ed460514..4eb34f15 100644
  )
  
  // Check if ProxyGroups form DAG(Directed Acyclic Graph), and sort all ProxyGroups by dependency order.
-@@ -145,16 +147,37 @@ func proxyGroupsDagSort(groupsConfig []map[string]any) error {
+@@ -145,16 +147,27 @@ func proxyGroupsDagSort(groupsConfig []map[string]any) error {
  }
  
  // validateDialerProxies checks if all dialer-proxy references are valid
@@ -722,16 +405,6 @@ index ed460514..4eb34f15 100644
  	// collect all proxies with dialer-proxy configured
  	for name, proxy := range proxies {
  		dialerProxy := proxy.ProxyInfo().DialerProxy
-+		providerName := proxy.ProxyInfo().DialerProxyProvider
-+		if providerName != "" {
-+			if dialerProxy == "" {
-+				return fmt.Errorf("proxy [%s] dialer-proxy-provider requires dialer-proxy", name)
-+			}
-+			if _, exist := providers[providerName]; !exist {
-+				return fmt.Errorf("proxy [%s] dialer-proxy-provider [%s] not found", name, providerName)
-+			}
-+			continue
-+		}
  		if dialerProxy != "" {
 +			if providerName, _, explicit := strings.Cut(dialerProxy, "/"); explicit {
 +				if _, exist := providers[providerName]; !exist {
@@ -751,10 +424,10 @@ index ed460514..4eb34f15 100644
  			}
  
 diff --git a/config/utils_test.go b/config/utils_test.go
-index aba0ddc6..33afb498 100644
+index aba0ddc6..c9813f71 100644
 --- a/config/utils_test.go
 +++ b/config/utils_test.go
-@@ -1,11 +1,75 @@
+@@ -1,11 +1,67 @@
  package config
  
  import (
@@ -767,19 +440,18 @@ index aba0ddc6..33afb498 100644
  	"github.com/stretchr/testify/assert"
  )
  
-+func TestDialerProxyProviderConfigParsing(t *testing.T) {
++func TestQualifiedDialerProxyConfigParsing(t *testing.T) {
 +	proxy, err := adapter.ParseProxy(map[string]any{
-+		"name":                  "landing",
-+		"type":                  "socks5",
-+		"server":                "127.0.0.1",
-+		"port":                  1080,
-+		"dialer-proxy":          "front node",
-+		"dialer-proxy-provider": "local",
++		"name":         "landing",
++		"type":         "socks5",
++		"server":       "127.0.0.1",
++		"port":         1080,
++		"dialer-proxy": "local/front node",
 +	})
 +	if !assert.NoError(t, err) {
 +		return
 +	}
-+	assert.Equal(t, "local", proxy.ProxyInfo().DialerProxyProvider)
++	assert.Equal(t, "local/front node", proxy.ProxyInfo().DialerProxy)
 +
 +	encoded, err := json.Marshal(adapter.NewProxy(proxy))
 +	if !assert.NoError(t, err) {
@@ -787,21 +459,20 @@ index aba0ddc6..33afb498 100644
 +	}
 +	var apiProxy map[string]any
 +	if assert.NoError(t, json.Unmarshal(encoded, &apiProxy)) {
-+		assert.Equal(t, "local", apiProxy["dialer-proxy-provider"])
-+		assert.Equal(t, "front node", apiProxy["dialer-proxy"])
++		assert.Equal(t, "local/front node", apiProxy["dialer-proxy"])
++		assert.NotContains(t, apiProxy, "dialer-proxy-provider")
 +	}
 +}
 +
-+func TestValidateDialerProxyProvider(t *testing.T) {
-+	newProxy := func(t *testing.T, dialerProxy, provider string) C.Proxy {
++func TestValidateQualifiedDialerProxy(t *testing.T) {
++	newProxy := func(t *testing.T, dialerProxy string) C.Proxy {
 +		t.Helper()
 +		proxy, err := adapter.ParseProxy(map[string]any{
-+			"name":                  "landing",
-+			"type":                  "socks5",
-+			"server":                "127.0.0.1",
-+			"port":                  1080,
-+			"dialer-proxy":          dialerProxy,
-+			"dialer-proxy-provider": provider,
++			"name":         "landing",
++			"type":         "socks5",
++			"server":       "127.0.0.1",
++			"port":         1080,
++			"dialer-proxy": dialerProxy,
 +		})
 +		if err != nil {
 +			t.Fatal(err)
@@ -810,54 +481,20 @@ index aba0ddc6..33afb498 100644
 +	}
 +
 +	t.Run("valid provider reference", func(t *testing.T) {
-+		proxies := map[string]C.Proxy{"landing": newProxy(t, "front node", "local")}
++		proxies := map[string]C.Proxy{"landing": newProxy(t, "local/front node")}
 +		providers := map[string]P.ProxyProvider{"local": nil}
 +		assert.NoError(t, validateDialerProxies(proxies, providers))
 +	})
 +
 +	t.Run("missing provider", func(t *testing.T) {
-+		proxies := map[string]C.Proxy{"landing": newProxy(t, "front node", "missing")}
-+		assert.EqualError(t, validateDialerProxies(proxies, nil), "proxy [landing] dialer-proxy-provider [missing] not found")
-+	})
-+
-+	t.Run("provider requires proxy name", func(t *testing.T) {
-+		proxies := map[string]C.Proxy{"landing": newProxy(t, "", "local")}
-+		providers := map[string]P.ProxyProvider{"local": nil}
-+		assert.EqualError(t, validateDialerProxies(proxies, providers), "proxy [landing] dialer-proxy-provider requires dialer-proxy")
++		proxies := map[string]C.Proxy{"landing": newProxy(t, "missing/front node")}
++		assert.EqualError(t, validateDialerProxies(proxies, nil), "proxy [landing] dialer-proxy provider [missing] not found")
 +	})
 +}
 +
  func TestValidateDialerProxies(t *testing.T) {
  	testCases := []struct {
  		testName string
-diff --git a/constant/adapters.go b/constant/adapters.go
-index 1741b19f..593abb63 100644
---- a/constant/adapters.go
-+++ b/constant/adapters.go
-@@ -114,14 +114,15 @@ type Dialer interface {
- }
- 
- type ProxyInfo struct {
--	XUDP         bool
--	TFO          bool
--	MPTCP        bool
--	SMUX         bool
--	Interface    string
--	RoutingMark  int
--	ProviderName string
--	DialerProxy  string
-+	XUDP                bool
-+	TFO                 bool
-+	MPTCP               bool
-+	SMUX                bool
-+	Interface           string
-+	RoutingMark         int
-+	ProviderName        string
-+	DialerProxy         string
-+	DialerProxyProvider string
- }
- 
- type ProxyAdapter interface {
 diff --git a/docs/config.yaml b/docs/config.yaml
 index 65733592..51cf72ee 100644
 --- a/docs/config.yaml
