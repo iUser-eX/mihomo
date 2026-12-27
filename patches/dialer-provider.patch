@@ -25,10 +25,18 @@ index 99786614..9c16b9b5 100644
  	return info
  }
 diff --git a/adapter/outbound/base.go b/adapter/outbound/base.go
-index d6942ba0..8674e1eb 100644
+index d6942ba0..20297de3 100644
 --- a/adapter/outbound/base.go
 +++ b/adapter/outbound/base.go
-@@ -191,12 +191,13 @@ func (b *Base) Close() error {
+@@ -6,6 +6,7 @@ import (
+ 	"fmt"
+ 	"net"
+ 	"runtime"
++	"strings"
+ 	"sync"
+ 	"syscall"
+ 
+@@ -191,12 +192,13 @@ func (b *Base) Close() error {
  }
  
  type BasicOption struct {
@@ -48,17 +56,23 @@ index d6942ba0..8674e1eb 100644
  
  	//
  	// The following parameters are used internally, assign value by the structure decoder are disallowed
-@@ -209,7 +210,9 @@ type BasicOption struct {
+@@ -209,8 +211,14 @@ type BasicOption struct {
  func (b *BasicOption) NewDialer(opts []dialer.Option) C.Dialer {
  	cDialer := b.DialerForAPI
  	if cDialer == nil {
 -		if b.DialerProxy != "" {
+-			cDialer = proxydialer.NewByName(b.DialerProxy, b.NewTunnel())
 +		if b.DialerProxyProvider != "" {
 +			cDialer = proxydialer.NewByProviderName(b.DialerProxyProvider, b.DialerProxy, b.NewTunnel())
 +		} else if b.DialerProxy != "" {
- 			cDialer = proxydialer.NewByName(b.DialerProxy, b.NewTunnel())
++			if providerName, proxyName, explicit := strings.Cut(b.DialerProxy, "/"); explicit {
++				cDialer = proxydialer.NewByProviderName(providerName, proxyName, b.NewTunnel())
++			} else {
++				cDialer = proxydialer.NewByNameExcludingProvider(b.DialerProxy, b.ProviderName, b.NewTunnel())
++			}
  		} else {
  			cDialer = dialer.NewDialer(opts...)
+ 		}
 diff --git a/adapter/outbound/easytier.go b/adapter/outbound/easytier.go
 index 23962e6f..ef4d3a60 100644
 --- a/adapter/outbound/easytier.go
@@ -288,7 +302,7 @@ index d445a116..906b1389 100644
  	return info
  }
 diff --git a/adapter/outbound/vless.go b/adapter/outbound/vless.go
-index 6baddf64..240536c6 100644
+index 6baddf64..454db501 100644
 --- a/adapter/outbound/vless.go
 +++ b/adapter/outbound/vless.go
 @@ -413,6 +413,7 @@ func (v *Vless) SupportUOT() bool {
@@ -336,18 +350,25 @@ index deca249b..b871a4de 100644
  	return info
  }
 diff --git a/component/proxydialer/byname.go b/component/proxydialer/byname.go
-index 74fe644c..7a93a6b8 100644
+index 74fe644c..0a77b510 100644
 --- a/component/proxydialer/byname.go
 +++ b/component/proxydialer/byname.go
-@@ -7,6 +7,7 @@ import (
+@@ -2,11 +2,14 @@ package proxydialer
+ 
+ import (
+ 	"context"
++	"errors"
+ 	"fmt"
+ 	"net"
  	"net/netip"
++	"sort"
  
  	C "github.com/metacubex/mihomo/constant"
 +	P "github.com/metacubex/mihomo/constant/provider"
  )
  
  type Tunnel interface {
-@@ -14,33 +15,76 @@ type Tunnel interface {
+@@ -14,33 +17,106 @@ type Tunnel interface {
  	Proxies() map[string]C.Proxy
  }
  
@@ -361,6 +382,7 @@ index 74fe644c..7a93a6b8 100644
 -	tunnel    C.Tunnel
 +	proxyName    string
 +	providerName string
++	ownerProvider string
 +	tunnel       C.Tunnel
  }
  
@@ -370,42 +392,72 @@ index 74fe644c..7a93a6b8 100644
  	if tunnel == nil {
 -		return nil, fmt.Errorf("tunnel is invalid, must be proxydialer.Tunnel, but got: %T", d.tunnel)
 +		return nil, "", fmt.Errorf("tunnel is invalid, must be proxydialer.Tunnel, but got: %T", d.tunnel)
++	}
++	providerTunnel, ok := d.tunnel.(ProviderTunnel)
++	if d.providerName != "" {
++		if !ok {
++			return nil, "", fmt.Errorf("tunnel does not support proxy providers: %T", d.tunnel)
++		}
++		return findInProvider(providerTunnel.Providers()[d.providerName], d.providerName, d.proxyName)
++	}
++
++	// Bare names resolve against providers in a stable alphabetical order.
++	// Never search the provider that owns the chain itself: that provider is
++	// the source of this outbound, not a valid implicit first-hop source.
++	if ok {
++		providers := providerTunnel.Providers()
++		providerNames := make([]string, 0, len(providers))
++		for name := range providers {
++			if name != d.ownerProvider {
++				providerNames = append(providerNames, name)
++			}
++		}
++		sort.Strings(providerNames)
++		for _, name := range providerNames {
++			if provider := providers[name]; provider != nil {
++				selected, target, err := findInProvider(provider, name, d.proxyName)
++				if err == nil {
++					return selected, target, nil
++				}
++				if !errors.Is(err, errProviderProxyNotFound) {
++					return nil, "", err
++				}
++			}
++		}
++	}
++
++	// Preserve legacy support for statically declared proxies and groups when
++	// no provider contains this exact name.
++	if proxy, exists := tunnel.Proxies()[d.proxyName]; exists {
++		return proxy, proxy.Name(), nil
++	}
++	return nil, "", fmt.Errorf("proxyName[%s] not found in providers (excluding [%s]) or static proxies", d.proxyName, d.ownerProvider)
++}
++
++var errProviderProxyNotFound = errors.New("proxy not found in provider")
++
++func findInProvider(provider P.ProxyProvider, providerName, proxyName string) (C.Proxy, string, error) {
++	if provider == nil {
++		return nil, "", fmt.Errorf("proxy provider [%s] not found", providerName)
  	}
 -	proxies := tunnel.Proxies()
 -	proxy, ok := proxies[d.proxyName]
-+	if d.providerName == "" {
-+		proxy, ok := tunnel.Proxies()[d.proxyName]
-+		if !ok {
-+			return nil, "", fmt.Errorf("proxyName[%s] not found", d.proxyName)
-+		}
-+		return proxy, proxy.Name(), nil
-+	}
-+
-+	providerTunnel, ok := d.tunnel.(ProviderTunnel)
- 	if !ok {
+-	if !ok {
 -		return nil, fmt.Errorf("proxyName[%s] not found", d.proxyName)
-+		return nil, "", fmt.Errorf("tunnel does not support proxy providers: %T", d.tunnel)
-+	}
-+	provider, ok := providerTunnel.Providers()[d.providerName]
-+	if !ok || provider == nil {
-+		return nil, "", fmt.Errorf("proxy provider [%s] not found", d.providerName)
-+	}
-+
 +	var selected C.Proxy
 +	for _, proxy := range provider.Proxies() {
-+		if proxy.Name() != d.proxyName {
++		if proxy.Name() != proxyName {
 +			continue
 +		}
 +		if selected != nil {
-+			return nil, "", fmt.Errorf("proxyName[%s] is ambiguous in provider [%s]", d.proxyName, d.providerName)
++			return nil, "", fmt.Errorf("proxyName[%s] is ambiguous in provider [%s]", proxyName, providerName)
 +		}
 +		selected = proxy
 +	}
 +	if selected == nil {
-+		return nil, "", fmt.Errorf("proxyName[%s] not found in provider [%s]", d.proxyName, d.providerName)
++		return nil, "", fmt.Errorf("%w: proxyName[%s] in provider [%s]", errProviderProxyNotFound, proxyName, providerName)
 +	}
-+
-+	return selected, d.providerName + "/" + selected.Name(), nil
++	return selected, providerName + "/" + selected.Name(), nil
 +}
 +
 +func (d byNameProxyDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
@@ -438,20 +490,24 @@ index 74fe644c..7a93a6b8 100644
  	}
  	return New(proxy, true).ListenPacket(ctx, network, address, rAddrPort)
  }
-@@ -48,3 +92,7 @@ func (d byNameProxyDialer) ListenPacket(ctx context.Context, network, address st
+@@ -48,3 +124,11 @@ func (d byNameProxyDialer) ListenPacket(ctx context.Context, network, address st
  func NewByName(proxyName string, tunnel C.Tunnel) C.Dialer {
  	return byNameProxyDialer{proxyName: proxyName, tunnel: tunnel}
  }
++
++func NewByNameExcludingProvider(proxyName, ownerProvider string, tunnel C.Tunnel) C.Dialer {
++	return byNameProxyDialer{proxyName: proxyName, ownerProvider: ownerProvider, tunnel: tunnel}
++}
 +
 +func NewByProviderName(providerName, proxyName string, tunnel C.Tunnel) C.Dialer {
 +	return byNameProxyDialer{providerName: providerName, proxyName: proxyName, tunnel: tunnel}
 +}
 diff --git a/component/proxydialer/byname_test.go b/component/proxydialer/byname_test.go
 new file mode 100644
-index 00000000..f9a93570
+index 00000000..c1a7ecf4
 --- /dev/null
 +++ b/component/proxydialer/byname_test.go
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,142 @@
 +package proxydialer
 +
 +import (
@@ -514,6 +570,42 @@ index 00000000..f9a93570
 +	proxy, _, err = dialer.proxy()
 +	if err != nil || proxy.Name() != front.Name() {
 +		t.Fatalf("updated provider lookup = %v, %v", proxy, err)
++	}
++}
++
++func TestImplicitProviderResolutionUsesStableOrderAndSkipsOwner(t *testing.T) {
++	chainNode := &providerTargetProxy{name: "front"}
++	localNode := &providerTargetProxy{name: "front"}
++	qimaoNode := &providerTargetProxy{name: "front"}
++	tunnel := &providerTargetTunnel{
++		proxies: map[string]C.Proxy{},
++		providers: map[string]P.ProxyProvider{
++			"chain": &providerTargetProvider{proxies: []C.Proxy{chainNode}},
++			"qimao": &providerTargetProvider{proxies: []C.Proxy{qimaoNode}},
++			"local": &providerTargetProvider{proxies: []C.Proxy{localNode}},
++		},
++	}
++	dialer := byNameProxyDialer{proxyName: "front", ownerProvider: "chain", tunnel: tunnel}
++	proxy, target, err := dialer.proxy()
++	if err != nil {
++		t.Fatalf("unexpected resolve error: %v", err)
++	}
++	if proxy != localNode || target != "local/front" {
++		t.Fatalf("resolved (%v, %q), want local/front", proxy, target)
++	}
++}
++
++func TestImplicitProviderResolutionFailsWhenOnlyOwnerContainsTarget(t *testing.T) {
++	ownerNode := &providerTargetProxy{name: "front"}
++	tunnel := &providerTargetTunnel{
++		proxies: map[string]C.Proxy{},
++		providers: map[string]P.ProxyProvider{
++			"chain": &providerTargetProvider{proxies: []C.Proxy{ownerNode}},
++		},
++	}
++	dialer := byNameProxyDialer{proxyName: "front", ownerProvider: "chain", tunnel: tunnel}
++	if _, _, err := dialer.proxy(); err == nil {
++		t.Fatal("expected owner provider to be excluded")
 +	}
 +}
 +
@@ -599,10 +691,18 @@ index a993c153..78678be2 100644
  	}
  
 diff --git a/config/utils.go b/config/utils.go
-index ed460514..ede31fd1 100644
+index ed460514..c5d26f95 100644
 --- a/config/utils.go
 +++ b/config/utils.go
-@@ -10,6 +10,7 @@ import (
+@@ -2,6 +2,7 @@ package config
+ 
+ import (
+ 	"fmt"
++	"strings"
+ 	"net"
+ 	"net/netip"
+ 	"os"
+@@ -10,6 +11,7 @@ import (
  	"github.com/metacubex/mihomo/adapter/outboundgroup"
  	"github.com/metacubex/mihomo/common/structure"
  	C "github.com/metacubex/mihomo/constant"
@@ -610,7 +710,7 @@ index ed460514..ede31fd1 100644
  )
  
  // Check if ProxyGroups form DAG(Directed Acyclic Graph), and sort all ProxyGroups by dependency order.
-@@ -145,12 +146,22 @@ func proxyGroupsDagSort(groupsConfig []map[string]any) error {
+@@ -145,16 +147,37 @@ func proxyGroupsDagSort(groupsConfig []map[string]any) error {
  }
  
  // validateDialerProxies checks if all dialer-proxy references are valid
@@ -632,8 +732,23 @@ index ed460514..ede31fd1 100644
 +			continue
 +		}
  		if dialerProxy != "" {
++			if providerName, _, explicit := strings.Cut(dialerProxy, "/"); explicit {
++				if _, exist := providers[providerName]; !exist {
++					return fmt.Errorf("proxy [%s] dialer-proxy provider [%s] not found", name, providerName)
++				}
++				continue
++			}
  			// validate each dialer-proxy reference
  			_, exist := proxies[dialerProxy]
+ 			if !exist {
++				// Provider proxies are resolved at dial time because remote and file
++				// providers may not have completed their first update yet.
++				if len(providers) > 0 {
++					continue
++				}
+ 				return fmt.Errorf("proxy [%s] dialer-proxy [%s] not found", name, dialerProxy)
+ 			}
+ 
 diff --git a/config/utils_test.go b/config/utils_test.go
 index aba0ddc6..33afb498 100644
 --- a/config/utils_test.go
@@ -743,7 +858,7 @@ index 1741b19f..593abb63 100644
  
  type ProxyAdapter interface {
 diff --git a/docs/config.yaml b/docs/config.yaml
-index 65733592..fdb21dbb 100644
+index 65733592..da4b9434 100644
 --- a/docs/config.yaml
 +++ b/docs/config.yaml
 @@ -1315,6 +1315,9 @@ proxies: # socks5

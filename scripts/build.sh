@@ -33,6 +33,7 @@ if [[ $GOARCH == amd64 ]]; then grep -F 'GOAMD64=v3' build-info.txt; fi
 grep -F 'github.com/vernesong/leaves' build-info.txt
 grep -F './local-ss2022' build-info.txt
 if [[ $GOOS == linux && $GOARCH == amd64 ]]; then
+  go test -mod=readonly -tags with_gvisor ./component/proxydialer ./config
   go test -mod=readonly -tags with_gvisor ./component/updater -run '^TestAlphaManifest$'
   "./$BINARY" -v | grep -F "Mihomo Meta $VERSION linux amd64"
 fi
